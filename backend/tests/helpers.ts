@@ -1,8 +1,7 @@
-import mongoose from 'mongoose';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, expect } from 'vitest';
 import { createApp } from '../src/app.js';
-import { connectDatabase, disconnectDatabase } from '../src/config/database.js';
+import { connectDatabase, disconnectDatabase, prisma } from '../src/config/database.js';
 import { env } from '../src/config/env.js';
 import { setMailTransport, type MailMessage } from '../src/config/mail.js';
 import { processEmailQueue } from '../src/services/emailWorker.js';
@@ -18,16 +17,20 @@ export const outbox: MailMessage[] = [];
 export let failNextSends = 0;
 export const failSends = (n: number) => (failNextSends = n);
 
+let tables: string[] = [];
+
 export function useTestDb() {
   beforeAll(async () => {
-    expect(env.MONGODB_URI).toMatch(/\/education_consultancy_test(\?|$)/);
-    await connectDatabase(env.MONGODB_URI, { attempts: 1 });
-    await Promise.all(Object.values(mongoose.models).map((m) => m.syncIndexes()));
+    await connectDatabase(env.DATABASE_URL, { attempts: 3 });
+    // Never empty a database that is not a test database.
+    const name = (await prisma.$queryRaw<Array<{ name: string }>>`SELECT current_database() AS name`)[0]?.name;
+    expect(name).toMatch(/_test$/);
+    tables = (await prisma.$queryRaw<Array<{ t: string }>>`SELECT tablename AS t FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'`).map((r) => `"${r.t}"`);
   });
   beforeEach(async () => {
-    // Raw driver deletes (audit records are append-only even for test code going through Mongoose).
-    const collections = await mongoose.connection.db!.collections();
-    await Promise.all(collections.map((c) => c.deleteMany({})));
+    // One statement empties every table of the test database (audit records and enquiry history refuse row-by-row
+    // deletes, as in production).
+    await prisma.$executeRawUnsafe(`TRUNCATE ${tables.join(', ')} RESTART IDENTITY CASCADE`);
     outbox.length = 0;
     invalidateDirectoryCache();
     clearMemo();
@@ -91,17 +94,15 @@ export async function registerStudent({ verify = true, name = 'Priya Sharma', em
   const me = await c.get('/api/auth/me');
   // An account whose email is not (or no longer) verified, e.g. a session from before verification was required.
   if (!verify) {
-    const { UserModel } = await import('../src/models/User.js');
-    await UserModel.updateOne({ _id: me.body.data.user.id }, { $set: { emailVerifiedAt: null } });
+    await prisma.user.update({ where: { id: me.body.data.user.id }, data: { emailVerifiedAt: null } });
   }
   return { c, email, id: me.body.data.user.id as string };
 }
 
 export async function createAdmin(email = `admin-${Date.now()}@example.com`, permissions?: string[]) {
   const { bootstrapFirstAdmin } = await import('../src/services/admin.service.js');
-  const { UserModel } = await import('../src/models/User.js');
   const { user } = await bootstrapFirstAdmin({ name: 'Asha Admin', email });
-  if (permissions) await UserModel.updateOne({ _id: user.id }, { $set: { permissions } });
+  if (permissions) await prisma.user.update({ where: { id: user.id }, data: { permissions } });
   const c = client();
   expect((await c.post('/api/auth/set-password', { token: await tokenFromEmail(email, '/set-password'), password: PASSWORD })).status).toBe(200);
   expect((await c.post('/api/auth/login', { email, password: PASSWORD })).status).toBe(200);
@@ -110,11 +111,10 @@ export async function createAdmin(email = `admin-${Date.now()}@example.com`, per
 
 // A further admin with only the given permissions (created directly; the invitation flow is tested elsewhere).
 export async function createLimitedAdmin(permissions: string[]) {
-  const { UserModel } = await import('../src/models/User.js');
   const { hashPassword } = await import('../src/utils/password.js');
   n += 1;
   const email = `limited${n}-${Date.now()}@example.com`;
-  await UserModel.create({ name: 'Limited Admin', email, role: 'admin', permissions, passwordHash: await hashPassword(PASSWORD), emailVerifiedAt: new Date() });
+  await prisma.user.create({ data: { name: 'Limited Admin', email, role: 'admin', permissions, passwordHash: await hashPassword(PASSWORD), emailVerifiedAt: new Date() } });
   const c = client();
   expect((await c.post('/api/auth/login', { email, password: PASSWORD })).status).toBe(200);
   return { c, email };

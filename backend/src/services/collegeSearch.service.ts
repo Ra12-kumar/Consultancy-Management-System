@@ -174,10 +174,11 @@ export async function searchColleges(query: ListCollegesQuery) {
   }[sort];
 
   const filter = Prisma.join(where, ' AND ');
-  const [pageIds, [{ n: total }]] = await Promise.all([
+  const [pageIds, countRows] = await Promise.all([
     prisma.$queryRaw<Array<{ id: string }>>`SELECT c.id FROM colleges c WHERE ${filter} ORDER BY ${order}, c.id ASC OFFSET ${(page - 1) * limit} LIMIT ${limit}`,
     prisma.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM colleges c WHERE ${filter}`,
   ]);
+  const total = countRows[0]?.n ?? 0;
   const rows = await prisma.college.findMany({ where: { id: { in: ids(pageIds) } }, include: COLLEGE_INCLUDE });
   const byId = new Map(rows.map((r) => [r.id, r]));
   const items = ids(pageIds).map((id) => legacyCollege(byId.get(id)!)) as unknown as Lean[];

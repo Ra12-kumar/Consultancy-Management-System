@@ -1122,6 +1122,7 @@ model CollegeImportJob {
   reviewItems DirectoryReviewItem[]
 
   @@index([status, createdAt(sort: Desc)], map: "import_job_queue")
+  @@index([createdAt(sort: Desc)], map: "import_recent")
   @@map("college_import_jobs")
 }
 

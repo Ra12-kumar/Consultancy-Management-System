@@ -1,29 +1,34 @@
 import type { Request } from 'express';
 import { env } from '../config/env.js';
-import { AdmissionApplicationModel } from '../models/Admission.js';
-import { ACTIVE_APPOINTMENT, AppointmentModel } from '../models/Appointment.js';
-import { CollegeModel } from '../models/College.js';
-import { CourseModel } from '../models/Course.js';
-import { EnquiryModel, FINISHED_STATUSES, PIPELINE, type EnquiryStatus } from '../models/Enquiry.js';
-import { UserModel } from '../models/User.js';
+import { Prisma, prisma } from '../config/database.js';
+import { ACTIVE_APPOINTMENT } from '../models/Appointment.js';
+import { FINISHED_STATUSES, PIPELINE, type EnquiryStatus } from '../models/Enquiry.js';
 import { ApiError } from '../utils/ApiError.js';
+import { isObjectId } from '../utils/ids.js';
 import { actorFrom, audit } from './audit.service.js';
-import { escapeRegex, pageMeta } from './catalog.service.js';
+import { pageMeta } from './catalog.service.js';
+import { ENQUIRY_INCLUDE, legacyEnquiry } from './legacy.js';
 import { csvCell } from './reports.service.js';
-import { ASSIGNABLE, addEvent, adminEnquiryLink, assignableCounsellors, frontendLink, eventActor, oid, safeEmail, statusLabel, studentEnquiryLink, type EventActor } from './enquiryShared.js';
+import { ASSIGNABLE, addEvent, adminEnquiryLink, assignableCounsellors, frontendLink, eventActor, safeEmail, statusLabel, studentEnquiryLink, type EventActor } from './enquiryShared.js';
 import { toAdminEnquiry } from './enquiryViews.js';
 import { APPLICATION_GATES, NOTIFY_STATUSES, allowedTransitions, isOpen, reasonRequired } from './enquiryWorkflow.js';
 
-type Lean = Record<string, any> & { _id: import('mongoose').Types.ObjectId }; // eslint-disable-line @typescript-eslint/no-explicit-any
+type Lean = Record<string, any> & { _id: string }; // eslint-disable-line @typescript-eslint/no-explicit-any
 const invalid = (field: string, message: string, code = 'VALIDATION_ERROR') => new ApiError(422, code, message, [{ field, message }]);
 
-export async function enquiryOr404(id: string) {
-  const e = await EnquiryModel.findById(id).lean();
-  if (!e) throw ApiError.notFound('Enquiry not found');
-  return e as Lean;
+// An enquiry in the shape the views read (preferences, documents and callback request nested as before).
+export async function loadEnquiry(where: Prisma.EnquiryWhereInput) {
+  const e = await prisma.enquiry.findFirst({ where, include: ENQUIRY_INCLUDE });
+  return e ? (legacyEnquiry(e) as unknown as Lean) : null;
 }
 
-const touch = (id: unknown) => EnquiryModel.updateOne({ _id: id }, { $set: { lastActivityAt: new Date() } });
+export async function enquiryOr404(id: string) {
+  const e = isObjectId(id) ? await loadEnquiry({ id }) : null;
+  if (!e) throw ApiError.notFound('Enquiry not found');
+  return e;
+}
+
+const touch = (id: string) => prisma.enquiry.update({ where: { id }, data: { lastActivityAt: new Date() } });
 
 async function notifyStatus(e: Lean, to: EnquiryStatus, message: string) {
   if (!NOTIFY_STATUSES.includes(to)) return;
@@ -31,8 +36,8 @@ async function notifyStatus(e: Lean, to: EnquiryStatus, message: string) {
     to: e.studentSnapshot.email,
     template: 'enquiry_status',
     params: { reference: e.reference, name: e.studentSnapshot.name, status: statusLabel(to), message, link: studentEnquiryLink(e.reference) },
-    dedupeKey: `enq-status:${String(e._id)}:${to}:${Date.now()}`,
-    related: { type: 'enquiry', id: String(e._id) },
+    dedupeKey: `enq-status:${e._id}:${to}:${Date.now()}`,
+    related: { type: 'enquiry', id: e._id },
   });
 }
 
@@ -40,11 +45,12 @@ async function notifyStatus(e: Lean, to: EnquiryStatus, message: string) {
 // the given earlier statuses. Recorded and emailed like a manual change.
 export async function autoStatus(e: Lean, to: EnquiryStatus, fromAllowed: EnquiryStatus[], actor: EventActor, note: string) {
   if (!fromAllowed.includes(e.status)) return e;
-  const updated = await EnquiryModel.findOneAndUpdate({ _id: e._id, status: e.status }, { $set: { status: to, studentMessage: '', lastActivityAt: new Date() } }, { new: true }).lean();
-  if (!updated) return e;
+  const r = await prisma.enquiry.updateMany({ where: { id: e._id, status: e.status }, data: { status: to, studentMessage: '', lastActivityAt: new Date() } });
+  if (r.count !== 1) return e;
+  const updated = (await enquiryOr404(e._id))!;
   await addEvent(e._id, { type: 'status_change', visibility: 'student', actor, fromStatus: e.status, toStatus: to, reason: note, body: '' });
-  await notifyStatus(updated as Lean, to, '');
-  return updated as Lean;
+  await notifyStatus(updated, to, '');
+  return updated;
 }
 
 // ---- Lists ----
@@ -59,57 +65,70 @@ export function istDay(now = new Date()) {
   return { start, end: new Date(start.getTime() + 86_400_000) };
 }
 
-function enquiryFilter(req: Request, q: Filters) {
-  const filter: Record<string, unknown> = {};
+// "Contains", ignoring case, with the input's own % and _ taken literally.
+const like = (v: string) => `%${v.replace(/[\\%_]/g, '\\$&')}%`;
+
+async function enquiryFilter(req: Request, q: Filters): Promise<Prisma.EnquiryWhereInput> {
+  const and: Prisma.EnquiryWhereInput[] = [];
   if (q.q) {
-    const rx = new RegExp(escapeRegex(q.q.trim()), 'i');
-    filter.$or = [{ reference: rx }, { 'studentSnapshot.name': rx }, { 'studentSnapshot.email': rx }, { 'studentSnapshot.mobile': rx }];
+    const t = like(q.q.trim());
+    const found = await prisma.$queryRaw<Array<{ id: string }>>`SELECT id FROM enquiries WHERE reference ILIKE ${t} OR "studentSnapshot"->>'name' ILIKE ${t} OR "studentSnapshot"->>'email' ILIKE ${t} OR "studentSnapshot"->>'mobile' ILIKE ${t}`;
+    and.push({ id: { in: found.map((r) => r.id) } });
   }
-  if (q.status) filter.status = q.status;
-  else if (q.open === 'yes') filter.status = { $nin: FINISHED_STATUSES };
-  if (q.assigned === 'me') filter.assignedTo = oid(req.user!.id);
-  else if (q.assigned === 'unassigned') filter.assignedTo = null;
-  else if (q.assigned) filter.assignedTo = oid(q.assigned);
-  if (q.course) filter['preferences.courses'] = oid(q.course);
-  if (q.college) filter['preferences.colleges'] = oid(q.college);
-  if (q.state) filter['studentSnapshot.state'] = new RegExp(`^${escapeRegex(q.state)}$`, 'i');
-  if (q.source) filter.source = q.source;
-  if (q.from || q.to) filter.createdAt = { ...(q.from && { $gte: q.from }), ...(q.to && { $lte: q.to }) };
+  // As before: one status condition, which later filters may replace.
+  let status: Prisma.EnquiryWhereInput['status'] = q.status ? q.status : q.open === 'yes' ? { notIn: FINISHED_STATUSES } : undefined;
+  let followUpAt: Prisma.EnquiryWhereInput['followUpAt'];
+  if (q.assigned === 'me') and.push({ assignedToId: req.user!.id });
+  else if (q.assigned === 'unassigned') and.push({ assignedToId: null });
+  else if (q.assigned) and.push({ assignedToId: q.assigned });
+  if (q.course) and.push({ courses: { some: { courseId: q.course } } });
+  if (q.college) and.push({ colleges: { some: { collegeId: q.college } } });
+  if (q.state) and.push({ studentState: { equals: q.state, mode: 'insensitive' } });
+  if (q.source) and.push({ source: q.source });
+  if (q.from || q.to) and.push({ createdAt: { ...(q.from && { gte: q.from }), ...(q.to && { lte: q.to }) } });
   // Optional follow-up date range (e.g. a week in the counsellor calendar).
-  if (q.followUpFrom || q.followUpTo) filter.followUpAt = { ...(q.followUpFrom && { $gte: q.followUpFrom }), ...(q.followUpTo && { $lte: q.followUpTo }) };
+  if (q.followUpFrom || q.followUpTo) followUpAt = { ...(q.followUpFrom && { gte: q.followUpFrom }), ...(q.followUpTo && { lte: q.followUpTo }) };
   if (q.followUpDue === 'yes') {
-    filter.followUpAt = { $lte: new Date() };
-    filter.status = filter.status ?? { $nin: FINISHED_STATUSES };
+    followUpAt = { lte: new Date() };
+    status = status ?? { notIn: FINISHED_STATUSES };
   }
-  const openOnly = () => (filter.status = filter.status ?? { $nin: FINISHED_STATUSES });
-  if (q.quick === 'new') filter.status = 'NEW';
-  if (q.quick === 'admitted') filter.status = 'ADMITTED';
+  const openOnly = () => (status = status ?? { notIn: FINISHED_STATUSES });
+  if (q.quick === 'new') status = 'NEW';
+  if (q.quick === 'admitted') status = 'ADMITTED';
   if (q.quick === 'today') {
     const { start, end } = istDay();
-    filter.followUpAt = { $gte: start, $lt: end };
+    followUpAt = { gte: start, lt: end };
     openOnly();
   }
   if (q.quick === 'overdue') {
-    filter.followUpAt = { $lt: istDay().start };
+    followUpAt = { lt: istDay().start };
     openOnly();
   }
   if (q.quick === 'callback') {
-    filter['callbackRequest.requestedAt'] = { $ne: null };
-    filter['callbackRequest.handledAt'] = null;
+    and.push({ callbackRequestedAt: { not: null }, callbackHandledAt: null });
     openOnly();
   }
-  return filter;
+  if (status !== undefined) and.push({ status });
+  if (followUpAt !== undefined) and.push({ followUpAt });
+  return { AND: and };
 }
 
-const SORTS: Record<Filters['sort'], Record<string, 1 | -1>> = { newest: { createdAt: -1 }, oldest: { createdAt: 1 }, activity: { lastActivityAt: -1 }, follow_up: { followUpAt: 1, createdAt: 1 } };
+// MongoDB's order: an empty follow-up date sorts first when ascending.
+const SORTS: Record<Filters['sort'], Prisma.EnquiryOrderByWithRelationInput[]> = {
+  newest: [{ createdAt: 'desc' }],
+  oldest: [{ createdAt: 'asc' }],
+  activity: [{ lastActivityAt: 'desc' }],
+  follow_up: [{ followUpAt: { sort: 'asc', nulls: 'first' } }, { createdAt: 'asc' }],
+};
+const orderOf = (sort: Filters['sort']) => [...SORTS[sort], { id: 'asc' as const }];
 
 async function listRows(items: Lean[]) {
-  const people = new Map((await UserModel.find({ _id: { $in: items.map((i) => i.assignedTo).filter(Boolean) } }).select('name').lean()).map((u) => [String(u._id), u.name]));
-  const courseNames = new Map((await CourseModel.find({ _id: { $in: items.flatMap((i) => i.preferences!.courses) } }).select('name').lean()).map((c) => [String(c._id), c.name]));
-  const collegeNames = new Map((await CollegeModel.find({ _id: { $in: items.flatMap((i) => i.preferences!.colleges ?? []) } }).select('name').lean()).map((c) => [String(c._id), c.name]));
+  const people = new Map((await prisma.user.findMany({ where: { id: { in: items.map((i) => i.assignedTo).filter(Boolean) } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
+  const courseNames = new Map((await prisma.course.findMany({ where: { id: { in: items.flatMap((i) => i.preferences!.courses) } }, select: { id: true, name: true } })).map((c) => [c.id, c.name]));
+  const collegeNames = new Map((await prisma.college.findMany({ where: { id: { in: items.flatMap((i) => i.preferences!.colleges ?? []) } }, select: { id: true, name: true } })).map((c) => [c.id, c.name]));
   const now = Date.now();
   return items.map((e) => ({
-    id: String(e._id),
+    id: e._id,
     reference: e.reference,
     status: e.status,
     studentName: e.studentSnapshot!.name,
@@ -135,8 +154,8 @@ const EXPORT_FIELDS = ['reference', 'status', 'createdAt', 'studentName', 'stude
 
 // The enquiry list as CSV, with the same filters as the screen. Personal data, so it is audited.
 export async function exportEnquiries(req: Request, q: Filters) {
-  const filter = enquiryFilter(req, q);
-  const items = (await EnquiryModel.find(filter).sort({ ...SORTS[q.sort], _id: 1 }).limit(MAX_EXPORT + 1).lean()) as Lean[];
+  const where = await enquiryFilter(req, q);
+  const items = (await prisma.enquiry.findMany({ where, orderBy: orderOf(q.sort), take: MAX_EXPORT + 1, include: ENQUIRY_INCLUDE })).map(legacyEnquiry) as unknown as Lean[];
   if (items.length > MAX_EXPORT) throw new ApiError(422, 'TOO_MANY_ROWS', `More than ${MAX_EXPORT} enquiries match. Narrow the filters (for example a date range).`);
   const rows = await listRows(items);
   const cell = (r: (typeof rows)[number], f: (typeof EXPORT_FIELDS)[number]) => {
@@ -151,9 +170,9 @@ export async function exportEnquiries(req: Request, q: Filters) {
 }
 
 export async function listEnquiries(req: Request, q: ListQuery) {
-  const filter = enquiryFilter(req, q);
-  const [items, total] = await Promise.all([EnquiryModel.find(filter).sort({ ...SORTS[q.sort], _id: 1 }).skip((q.page - 1) * q.limit).limit(q.limit).lean(), EnquiryModel.countDocuments(filter)]);
-  return { items: await listRows(items as Lean[]), meta: pageMeta(q.page, q.limit, total) };
+  const where = await enquiryFilter(req, q);
+  const [items, total] = await Promise.all([prisma.enquiry.findMany({ where, orderBy: orderOf(q.sort), skip: (q.page - 1) * q.limit, take: q.limit, include: ENQUIRY_INCLUDE }), prisma.enquiry.count({ where })]);
+  return { items: await listRows(items.map(legacyEnquiry) as unknown as Lean[]), meta: pageMeta(q.page, q.limit, total) };
 }
 
 export async function enquiryDetail(id: string) {
@@ -161,27 +180,27 @@ export async function enquiryDetail(id: string) {
 }
 
 export async function listCounsellors() {
-  return (await assignableCounsellors()).map((u) => ({ id: String(u._id), name: u.name, email: u.email, role: u.role }));
+  return (await assignableCounsellors()).map((u) => ({ id: u.id, name: u.name, email: u.email, role: u.role }));
 }
 
 // ---- Assignment and follow-up ----
 
 export async function updateEnquiry(id: string, patch: { assignedTo?: string | null; followUpAt?: Date | null }, req: Request) {
   const e = await enquiryOr404(id);
-  const set: Record<string, unknown> = { lastActivityAt: new Date() };
+  const set: Prisma.EnquiryUncheckedUpdateInput = { lastActivityAt: new Date() };
   if (patch.assignedTo !== undefined) {
-    if (patch.assignedTo && !(await UserModel.exists({ _id: patch.assignedTo, ...ASSIGNABLE }))) throw invalid('assignedTo', 'Choose a counsellor from the list');
-    set.assignedTo = patch.assignedTo ? oid(patch.assignedTo) : null;
+    if (patch.assignedTo && !(await prisma.user.findFirst({ where: { id: patch.assignedTo, ...ASSIGNABLE }, select: { id: true } }))) throw invalid('assignedTo', 'Choose a counsellor from the list');
+    set.assignedToId = patch.assignedTo || null;
   }
   if (patch.followUpAt !== undefined) set.followUpAt = patch.followUpAt;
-  await EnquiryModel.updateOne({ _id: id }, { $set: set });
+  await prisma.enquiry.update({ where: { id }, data: set });
 
   if (patch.assignedTo !== undefined && String(patch.assignedTo ?? '') !== String(e.assignedTo ?? '')) {
-    const counsellor = patch.assignedTo ? await UserModel.findById(patch.assignedTo).select('name email role').lean() : null;
+    const counsellor = patch.assignedTo ? await prisma.user.findUnique({ where: { id: patch.assignedTo }, select: { id: true, name: true, email: true, role: true } }) : null;
     await addEvent(id, { type: 'assignment', visibility: 'internal', actor: eventActor(req), body: counsellor ? `Assigned to ${counsellor.name}` : 'Unassigned' });
-    if (counsellor && String(counsellor._id) !== req.user!.id) {
-          const course = await CourseModel.findById(e.preferences.courses[0]).select('name').lean();
-      await safeEmail({ to: counsellor.email, template: 'enquiry_assigned', params: { reference: e.reference, name: e.studentSnapshot.name, course: course?.name ?? 'a course', assignedBy: req.user!.name, link: counsellor.role === 'counsellor' ? frontendLink(`/counsellor/enquiries/${id}`) : adminEnquiryLink(id) }, dedupeKey: `enq-assign:${id}:${String(counsellor._id)}:${Date.now()}` });
+    if (counsellor && counsellor.id !== req.user!.id) {
+      const course = e.preferences.courses[0] ? await prisma.course.findUnique({ where: { id: e.preferences.courses[0] }, select: { name: true } }) : null;
+      await safeEmail({ to: counsellor.email, template: 'enquiry_assigned', params: { reference: e.reference, name: e.studentSnapshot.name, course: course?.name ?? 'a course', assignedBy: req.user!.name, link: counsellor.role === 'counsellor' ? frontendLink(`/counsellor/enquiries/${id}`) : adminEnquiryLink(id) }, dedupeKey: `enq-assign:${id}:${counsellor.id}:${Date.now()}` });
     }
     await audit(actorFrom(req), 'enquiry.assigned', { type: 'enquiry', id }, req, { assignedTo: patch.assignedTo ?? null });
   }
@@ -200,10 +219,11 @@ export async function changeStatus(id: string, input: { fromStatus: EnquiryStatu
   if (!allowedTransitions(e.status).includes(input.toStatus)) throw invalid('toStatus', `An enquiry cannot move from ${e.status} to ${input.toStatus}`, 'INVALID_TRANSITION');
   if (reasonRequired(e.status, input.toStatus) && !input.reason) throw invalid('reason', 'Give a reason for this change');
   const gate = APPLICATION_GATES[input.toStatus];
-  if (gate && !(await AdmissionApplicationModel.exists({ enquiry: e._id, status: { $in: gate.statuses } }))) throw invalid('toStatus', gate.message, 'NEEDS_APPLICATION');
+  if (gate && !(await prisma.admissionApplication.findFirst({ where: { enquiryId: e._id, status: { in: gate.statuses } }, select: { id: true } }))) throw invalid('toStatus', gate.message, 'NEEDS_APPLICATION');
 
-  const updated = await EnquiryModel.findOneAndUpdate({ _id: id, status: input.fromStatus }, { $set: { status: input.toStatus, studentMessage: input.studentMessage, lastActivityAt: new Date() } }, { new: true }).lean();
-  if (!updated) throw new ApiError(409, 'STATUS_CHANGED', 'This enquiry was updated by someone else. Reload to see its current status.');
+  const r = await prisma.enquiry.updateMany({ where: { id, status: input.fromStatus }, data: { status: input.toStatus, studentMessage: input.studentMessage, lastActivityAt: new Date() } });
+  if (r.count !== 1) throw new ApiError(409, 'STATUS_CHANGED', 'This enquiry was updated by someone else. Reload to see its current status.');
+  const updated = await enquiryOr404(id);
   await addEvent(id, { type: 'status_change', visibility: 'student', actor: eventActor(req), fromStatus: input.fromStatus, toStatus: input.toStatus, reason: input.reason, body: input.studentMessage });
   await audit(actorFrom(req), 'enquiry.status_changed', { type: 'enquiry', id }, req, { from: input.fromStatus, to: input.toStatus });
   await notifyStatus(updated as Lean, input.toStatus, input.studentMessage);
@@ -223,7 +243,7 @@ export async function addContactAttempt(id: string, input: { channel: string; ou
   const e = await enquiryOr404(id);
   await addEvent(id, { type: 'contact_attempt', visibility: 'internal', actor: eventActor(req), body: input.note, meta: { channel: input.channel, outcome: input.outcome } });
   const now = new Date();
-  await EnquiryModel.updateOne({ _id: id }, { $set: { lastActivityAt: now, lastContactAt: now, ...(e.callbackRequest?.requestedAt && !e.callbackRequest.handledAt && { 'callbackRequest.handledAt': now }) } });
+  await prisma.enquiry.update({ where: { id }, data: { lastActivityAt: now, lastContactAt: now, ...(e.callbackRequest?.requestedAt && !e.callbackRequest.handledAt && { callbackHandledAt: now }) } });
   // Reaching the student for the first time moves a new enquiry to CONTACTED.
   if (input.outcome === 'reached') await autoStatus(e, 'CONTACTED', ['NEW', 'CONTACT_PENDING'], eventActor(req), `Reached by ${input.channel}`);
   return enquiryDetail(id);
@@ -232,8 +252,8 @@ export async function addContactAttempt(id: string, input: { channel: string; ou
 export async function replyToStudent(id: string, body: string, req: Request) {
   const e = await enquiryOr404(id);
   const ev = await addEvent(id, { type: 'message', visibility: 'student', actor: eventActor(req), body });
-  await EnquiryModel.updateOne({ _id: id }, { $set: { lastActivityAt: new Date(), lastContactAt: new Date() } });
-  await safeEmail({ to: e.studentSnapshot.email, template: 'enquiry_message', params: { reference: e.reference, from: `${req.user!.name} (${env.APP_NAME})`, body, link: studentEnquiryLink(e.reference) }, dedupeKey: `enq-msg:${String(ev._id)}` });
+  await prisma.enquiry.update({ where: { id }, data: { lastActivityAt: new Date(), lastContactAt: new Date() } });
+  await safeEmail({ to: e.studentSnapshot.email, template: 'enquiry_message', params: { reference: e.reference, from: `${req.user!.name} (${env.APP_NAME})`, body, link: studentEnquiryLink(e.reference) }, dedupeKey: `enq-msg:${ev.id}` });
   return enquiryDetail(id);
 }
 
@@ -251,9 +271,17 @@ async function emailDocuments(e: Lean, key: string) {
 export async function requestDocuments(id: string, input: { names: string[]; note: string }, req: Request) {
   const e = await enquiryOr404(id);
   if ((e.documents?.length ?? 0) + input.names.length > 20) throw invalid('names', 'An enquiry can track up to 20 documents');
-  const updated = (await EnquiryModel.findByIdAndUpdate(id, { $push: { documents: { $each: input.names.map((name) => ({ name, note: input.note })) } }, $set: { lastActivityAt: new Date() } }, { new: true }).lean()) as Lean;
+  // New documents go to the end of the checklist; the enquiry row is locked so parallel requests keep their order.
+  await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM enquiries WHERE id = ${id} FOR UPDATE`;
+    const last = await tx.enquiryDocument.aggregate({ where: { enquiryId: id }, _max: { position: true } });
+    const start = (last._max.position ?? -1) + 1;
+    await tx.enquiryDocument.createMany({ data: input.names.map((name, i) => ({ enquiryId: id, position: start + i, name, note: input.note })) });
+    await tx.enquiry.update({ where: { id }, data: { lastActivityAt: new Date() } });
+  });
+  const updated = await enquiryOr404(id);
   const ev = await addEvent(id, { type: 'document', visibility: 'student', actor: eventActor(req), body: `Documents requested: ${input.names.join(', ')}${input.note ? `. ${input.note}` : ''}` });
-  await emailDocuments(updated, `docs:${String(ev._id)}`);
+  await emailDocuments(updated, `docs:${ev.id}`);
   await autoStatus(updated, 'DOCUMENTS_PENDING', DOC_STAGE_BEFORE, eventActor(req), 'Documents requested');
   await audit(actorFrom(req), 'enquiry.documents_requested', { type: 'enquiry', id }, req, { names: input.names });
   return enquiryDetail(id);
@@ -263,13 +291,13 @@ export async function updateDocument(id: string, docId: string, input: { status?
   const e = await enquiryOr404(id);
   const doc = (e.documents ?? []).find((d: Lean) => String(d._id) === docId);
   if (!doc) throw ApiError.notFound('Document not found');
-  const set: Record<string, unknown> = { lastActivityAt: new Date() };
-  if (input.status) {
-    set['documents.$.status'] = input.status;
-    set['documents.$.receivedAt'] = input.status === 'received' ? new Date() : null;
-  }
-  if (input.note !== undefined) set['documents.$.note'] = input.note;
-  await EnquiryModel.updateOne({ _id: id, 'documents._id': oid(docId) }, { $set: set });
+  await prisma.$transaction([
+    prisma.enquiryDocument.updateMany({
+      where: { id: docId, enquiryId: id },
+      data: { ...(input.status && { status: input.status, receivedAt: input.status === 'received' ? new Date() : null }), ...(input.note !== undefined && { note: input.note }) },
+    }),
+    prisma.enquiry.update({ where: { id }, data: { lastActivityAt: new Date() } }),
+  ]);
   if (input.status && input.status !== doc.status) {
     await addEvent(id, { type: 'document', visibility: 'student', actor: eventActor(req), body: `${doc.name}: ${{ requested: 'requested again', received: 'received', waived: 'no longer needed' }[input.status]}` });
   }
@@ -289,49 +317,49 @@ export type DashboardFilter = { from?: Date; to?: Date; course?: string; college
 
 // Enquiry-based dashboard figures, optionally narrowed by date, course, college, state and status.
 export async function enquiryCounts(f: DashboardFilter = {}) {
-  const base: Record<string, unknown> = {};
-  if (f.from || f.to) base.createdAt = { ...(f.from && { $gte: f.from }), ...(f.to && { $lte: f.to }) };
-  if (f.course) base['preferences.courses'] = oid(f.course);
-  if (f.college) base['preferences.colleges'] = oid(f.college);
-  if (f.state) base['studentSnapshot.state'] = new RegExp(`^${escapeRegex(f.state)}$`, 'i');
-  if (f.status) base.status = f.status;
+  const base: Prisma.EnquiryWhereInput = {
+    ...((f.from || f.to) && { createdAt: { ...(f.from && { gte: f.from }), ...(f.to && { lte: f.to }) } }),
+    ...(f.course && { courses: { some: { courseId: f.course } } }),
+    ...(f.college && { colleges: { some: { collegeId: f.college } } }),
+    ...(f.state && { studentState: { equals: f.state, mode: 'insensitive' } }),
+    ...(f.status && { status: f.status }),
+  };
   const filtered = Object.keys(base).length > 0;
-  const scope = filtered ? { enquiry: { $in: await EnquiryModel.distinct('_id', base) } } : {};
+  const scope = filtered ? { enquiryId: { in: (await prisma.enquiry.findMany({ where: base, select: { id: true } })).map((e) => e.id) } } : {};
   const now = new Date();
   const week = new Date(now.getTime() + 7 * 86_400_000);
-  const open = { ...base, status: f.status ? f.status : { $nin: FINISHED_STATUSES } };
+  const open: Prisma.EnquiryWhereInput = { ...base, status: f.status ? f.status : { notIn: FINISHED_STATUSES } };
   const { start: todayStart, end: todayEnd } = istDay(now);
   const trendFrom = new Date(todayStart.getTime() - 29 * 86_400_000);
-  const [total, fresh, unassigned, openCount, followUpsDue, inProgress, admitted, upcoming, recent, pending, interested, followingUp, followUpsToday, followUpsOverdue, callbackRequests, trend, statuses, topColleges, sources] = await Promise.all([
-    EnquiryModel.countDocuments(base),
-    f.status && f.status !== 'NEW' ? Promise.resolve(0) : EnquiryModel.countDocuments({ ...base, status: 'NEW' }),
-    EnquiryModel.countDocuments({ ...open, assignedTo: null }),
-    EnquiryModel.countDocuments(open),
-    EnquiryModel.countDocuments({ ...open, followUpAt: { $lte: now } }),
-    AdmissionApplicationModel.countDocuments({ ...scope, status: { $in: ['planned', 'submitted', 'offer_received'] } }),
+  const [total, fresh, unassigned, openCount, followUpsDue, inProgress, admitted, upcoming, recent, pending, interested, followingUp, followUpsToday, followUpsOverdue, callbackRequests, trendRows, statuses, topColleges, sources] = await Promise.all([
+    prisma.enquiry.count({ where: base }),
+    f.status && f.status !== 'NEW' ? Promise.resolve(0) : prisma.enquiry.count({ where: { ...base, status: 'NEW' } }),
+    prisma.enquiry.count({ where: { ...open, assignedToId: null } }),
+    prisma.enquiry.count({ where: open }),
+    prisma.enquiry.count({ where: { ...open, followUpAt: { lte: now } } }),
+    prisma.admissionApplication.count({ where: { ...scope, status: { in: ['planned', 'submitted', 'offer_received'] } } }),
     // Only admissions confirmed with evidence count as confirmed.
-    AdmissionApplicationModel.countDocuments({ ...scope, status: 'admitted', 'evidence.verifiedAt': { $ne: null } }),
-    AppointmentModel.countDocuments({ ...scope, status: { $in: ACTIVE_APPOINTMENT }, startsAt: { $gte: now, $lte: week } }),
-    EnquiryModel.find(base).sort({ createdAt: -1 }).limit(6).select('reference status studentSnapshot.name createdAt').lean(),
-    EnquiryModel.countDocuments({ ...base, status: f.status ?? { $in: ['NEW', 'CONTACT_PENDING'] } }),
-    EnquiryModel.countDocuments({ ...base, status: f.status ?? 'INTERESTED' }),
+    prisma.admissionApplication.count({ where: { ...scope, status: 'admitted', evidenceVerifiedAt: { not: null } } }),
+    prisma.appointment.count({ where: { ...scope, status: { in: ACTIVE_APPOINTMENT }, startsAt: { gte: now, lte: week } } }),
+    prisma.enquiry.findMany({ where: base, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 6, select: { id: true, reference: true, status: true, studentSnapshot: true, createdAt: true } }),
+    prisma.enquiry.count({ where: { ...base, status: f.status ?? { in: ['NEW', 'CONTACT_PENDING'] } } }),
+    prisma.enquiry.count({ where: { ...base, status: f.status ?? 'INTERESTED' } }),
     // Open enquiries the team has started working (contacted or later) that have a follow-up planned.
-    EnquiryModel.countDocuments({ ...open, ...(f.status ? {} : { status: { $nin: [...FINISHED_STATUSES, 'NEW', 'CONTACT_PENDING'] } }), followUpAt: { $ne: null } }),
-    EnquiryModel.countDocuments({ ...open, followUpAt: { $gte: todayStart, $lt: todayEnd } }),
-    EnquiryModel.countDocuments({ ...open, followUpAt: { $lt: todayStart } }),
-    EnquiryModel.countDocuments({ ...open, 'callbackRequest.requestedAt': { $ne: null }, 'callbackRequest.handledAt': null }),
+    prisma.enquiry.count({ where: { ...open, ...(f.status ? {} : { status: { notIn: [...FINISHED_STATUSES, 'NEW', 'CONTACT_PENDING'] } }), followUpAt: { not: null } } }),
+    prisma.enquiry.count({ where: { ...open, followUpAt: { gte: todayStart, lt: todayEnd } } }),
+    prisma.enquiry.count({ where: { ...open, followUpAt: { lt: todayStart } } }),
+    prisma.enquiry.count({ where: { ...open, callbackRequestedAt: { not: null }, callbackHandledAt: null } }),
     // Charts: enquiries per day (last 30 days, IST), by status, by college and by lead source.
-    EnquiryModel.aggregate<{ _id: string; n: number }>([
-      { $match: { ...base, createdAt: { ...((base.createdAt as object) ?? {}), $gte: trendFrom } } },
-      { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: 'Asia/Kolkata' } }, n: { $sum: 1 } } },
-      { $sort: { _id: 1 } },
-    ]),
-    EnquiryModel.aggregate<{ _id: string; n: number }>([{ $match: base }, { $group: { _id: '$status', n: { $sum: 1 } } }]),
-    EnquiryModel.aggregate<{ _id: unknown; n: number }>([{ $match: base }, { $unwind: '$preferences.colleges' }, { $group: { _id: '$preferences.colleges', n: { $sum: 1 } } }, { $sort: { n: -1, _id: 1 } }, { $limit: 5 }]),
-    EnquiryModel.aggregate<{ _id: string | null; n: number }>([{ $match: base }, { $group: { _id: '$source', n: { $sum: 1 } } }, { $sort: { n: -1 } }]),
+    prisma.enquiry.findMany({ where: { AND: [base, { createdAt: { gte: trendFrom } }] }, select: { createdAt: true } }),
+    prisma.enquiry.groupBy({ by: ['status'], where: base, _count: { _all: true } }),
+    prisma.enquiryCollege.groupBy({ by: ['collegeId'], where: { enquiry: base }, _count: { _all: true }, orderBy: [{ _count: { collegeId: 'desc' } }, { collegeId: 'asc' }], take: 5 }),
+    prisma.enquiry.groupBy({ by: ['source'], where: base, _count: { _all: true } }),
   ]);
-  const collegeNames = new Map((await CollegeModel.find({ _id: { $in: topColleges.map((c) => c._id) } }).select('name').lean()).map((c) => [String(c._id), c.name]));
-  const perDay = new Map(trend.map((t) => [t._id, t.n]));
+  const collegeNames = new Map((await prisma.college.findMany({ where: { id: { in: topColleges.map((c) => c.collegeId) } }, select: { id: true, name: true } })).map((c) => [c.id, c.name]));
+  // The India date of each recent enquiry.
+  const istDate = (d: Date) => new Date(d.getTime() + 330 * 60_000).toISOString().slice(0, 10);
+  const perDay = new Map<string, number>();
+  for (const t of trendRows) perDay.set(istDate(t.createdAt), (perDay.get(istDate(t.createdAt)) ?? 0) + 1);
   const days = Array.from({ length: 30 }, (_, i) => new Date(trendFrom.getTime() + i * 86_400_000 + 330 * 60_000).toISOString().slice(0, 10));
   return {
     filtered,
@@ -340,12 +368,12 @@ export async function enquiryCounts(f: DashboardFilter = {}) {
     conversionRate: total ? Math.round((admitted / total) * 1000) / 10 : 0,
     charts: {
       enquiriesByDay: days.map((d) => ({ date: d, count: perDay.get(d) ?? 0 })),
-      byStatus: statuses.map((s) => ({ status: s._id, count: s.n })).sort((a, b) => b.count - a.count),
-      topColleges: topColleges.map((c) => ({ id: String(c._id), name: collegeNames.get(String(c._id)) ?? 'Unknown college', count: c.n })),
-      bySource: sources.map((s) => ({ source: s._id ?? 'direct', count: s.n })),
+      byStatus: statuses.map((s) => ({ status: s.status, count: s._count._all })).sort((a, b) => b.count - a.count),
+      topColleges: topColleges.map((c) => ({ id: c.collegeId, name: collegeNames.get(c.collegeId) ?? 'Unknown college', count: c._count._all })),
+      bySource: sources.map((s) => ({ source: s.source ?? 'direct', count: s._count._all })).sort((a, b) => b.count - a.count),
     },
     applications: { inProgress, confirmedAdmissions: admitted },
     appointments: { next7Days: upcoming },
-    recentEnquiries: recent.map((e) => ({ id: String(e._id), reference: e.reference, status: e.status, studentName: e.studentSnapshot!.name, createdAt: e.createdAt })),
+    recentEnquiries: recent.map((e) => ({ id: e.id, reference: e.reference, status: e.status, studentName: (e.studentSnapshot as { name: string }).name, createdAt: e.createdAt })),
   };
 }

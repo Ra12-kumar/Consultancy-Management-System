@@ -1,4 +1,8 @@
 import { defineConfig } from 'vitest/config';
+import { testDatabaseUrls } from './tests/testDatabase.js';
+
+// The PostgreSQL test database (its name always ends in _test; see tests/testDatabase.ts).
+const db = testDatabaseUrls();
 
 export default defineConfig({
   test: {
@@ -6,7 +10,10 @@ export default defineConfig({
     // Tests always use the dedicated test database and quiet logs, whatever the root .env says.
     env: {
       NODE_ENV: 'test',
-      MONGODB_URI: process.env.MONGODB_URI_TEST ?? 'mongodb://127.0.0.1:27017/education_consultancy_test',
+      DATABASE_URL: db.pooled,
+      DIRECT_URL: db.direct,
+      DATABASE_POOL_SIZE: '5',
+      MONGODB_URI: '',
       SESSION_SECRET: 'test-session-secret-that-is-long-enough-0123456789',
       LOG_LEVEL: 'silent',
       METRICS_TOKEN: 'test-metrics-token-0123456789abcdef',
@@ -27,8 +34,11 @@ export default defineConfig({
       // A separate, disposable folder for files uploaded by tests.
       UPLOAD_DIR: 'storage/test-uploads',
     },
+    // Applies the database migrations to the test database once before the tests.
+    globalSetup: ['./tests/globalSetup.ts'],
     fileParallelism: false,
-    // Integration tests hash several passwords (argon2) and talk to MongoDB; 5 s is too tight on a busy machine.
-    testTimeout: 20_000,
+    // Integration tests hash several passwords (argon2) and talk to a remote PostgreSQL; 5 s is too tight.
+    testTimeout: 30_000,
+    hookTimeout: 60_000,
   },
 });

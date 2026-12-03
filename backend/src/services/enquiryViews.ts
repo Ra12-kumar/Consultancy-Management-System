@@ -1,27 +1,31 @@
-import mongoose from 'mongoose';
-import { AdmissionApplicationModel } from '../models/Admission.js';
-import { AppointmentModel } from '../models/Appointment.js';
-import { CollegeModel } from '../models/College.js';
-import { CourseModel } from '../models/Course.js';
-import { EnquiryEventModel, type EnquiryStatus } from '../models/Enquiry.js';
-import { LocationModel } from '../models/Location.js';
-import { UserModel } from '../models/User.js';
+import { prisma } from '../config/database.js';
+import type { EnquiryStatus } from '../models/Enquiry.js';
+import { legacyApplication, legacyAppointment, legacyEvent } from './legacy.js';
 import { allowedTransitions, STUDENT_LABELS } from './enquiryWorkflow.js';
 
 // What students and admins see of enquiries. Student views are built from an explicit whitelist so internal
 // notes, contact attempts, status-change reasons, outcome notes and evidence verifiers can never leak.
 
-type Lean = Record<string, any> & { _id: mongoose.Types.ObjectId }; // eslint-disable-line @typescript-eslint/no-explicit-any
+type Lean = Record<string, any> & { _id: string }; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-async function names(model: mongoose.Model<any>, ids: unknown[], fields = 'name slug') { // eslint-disable-line @typescript-eslint/no-explicit-any
-  if (!ids.length) return new Map<string, Lean>();
-  const docs = (await model.find({ _id: { $in: ids } }).select(fields).lean()) as Lean[];
-  return new Map(docs.map((d) => [String(d._id), d]));
-}
+// Records by id, in the shape the views read ({ _id, name, … }).
+const byId = <T extends { id: string }>(rows: T[]) => new Map<string, Lean>(rows.map((d) => [d.id, { ...d, _id: d.id } as unknown as Lean]));
+const idsOf = (ids: unknown[]) => [...new Set(ids.filter(Boolean).map(String))];
+const named = {
+  courses: async (ids: unknown[]) => byId(await prisma.course.findMany({ where: { id: { in: idsOf(ids) } }, select: { id: true, name: true, slug: true } })),
+  colleges: async (ids: unknown[]) => byId(await prisma.college.findMany({ where: { id: { in: idsOf(ids) } }, select: { id: true, name: true, slug: true } })),
+  locations: async (ids: unknown[]) => byId(await prisma.location.findMany({ where: { id: { in: idsOf(ids) } }, select: { id: true, name: true, slug: true } })),
+  people: async (ids: unknown[]) => byId(await prisma.user.findMany({ where: { id: { in: idsOf(ids) } }, select: { id: true, name: true, email: true } })),
+};
+
+// An enquiry's history, applications and appointments, in the shapes the views read.
+const eventsOf = async (enquiryId: string, studentOnly: boolean) => (await prisma.enquiryEvent.findMany({ where: { enquiryId, ...(studentOnly && { visibility: 'student' }) }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] })).map(legacyEvent) as unknown as Lean[];
+const applicationsOf = async (enquiryId: string) => (await prisma.admissionApplication.findMany({ where: { enquiryId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] })).map(legacyApplication) as unknown as Lean[];
+const appointmentsOf = async (enquiryId: string) => (await prisma.appointment.findMany({ where: { enquiryId }, orderBy: [{ startsAt: 'desc' }, { id: 'asc' }] })).map(legacyAppointment) as unknown as Lean[];
 
 async function preferenceNames(e: Lean) {
   const p = e.preferences;
-  const [courses, colleges, locations] = await Promise.all([names(CourseModel, p.courses), names(CollegeModel, p.colleges), names(LocationModel, p.locations)]);
+  const [courses, colleges, locations] = await Promise.all([named.courses(p.courses), named.colleges(p.colleges), named.locations(p.locations)]);
   const pick = (m: Map<string, Lean>, ids: unknown[]) => ids.map((id) => m.get(String(id))).filter(Boolean).map((d) => ({ id: String(d!._id), name: d!.name as string, slug: d!.slug as string }));
   return {
     courses: pick(courses, p.courses),
@@ -109,12 +113,12 @@ export async function studentEnquirySummary(e: Lean) {
 export async function toStudentEnquiry(e: Lean) {
   const [prefs, events, applications, appointments, counsellor] = await Promise.all([
     preferenceNames(e),
-    EnquiryEventModel.find({ enquiry: e._id, visibility: 'student' }).sort({ createdAt: 1 }).lean(),
-    AdmissionApplicationModel.find({ enquiry: e._id }).sort({ createdAt: 1 }).lean(),
-    AppointmentModel.find({ enquiry: e._id }).sort({ startsAt: -1 }).lean(),
-    e.assignedTo ? UserModel.findById(e.assignedTo).select('name').lean() : null,
+    eventsOf(e._id, true),
+    applicationsOf(e._id),
+    appointmentsOf(e._id),
+    e.assignedTo ? prisma.user.findUnique({ where: { id: e.assignedTo }, select: { name: true } }) : null,
   ]);
-  const people = await names(UserModel, appointments.map((a) => a.counsellor), 'name');
+  const people = await named.people(appointments.map((a) => a.counsellor));
   return {
     reference: e.reference,
     status: e.status,
@@ -164,11 +168,11 @@ export const toAdminAppointment = (a: Lean, people: Map<string, Lean>, reference
 export async function toAdminEnquiry(e: Lean) {
   const [prefs, events, applications, appointments] = await Promise.all([
     preferenceNames(e),
-    EnquiryEventModel.find({ enquiry: e._id }).sort({ createdAt: 1 }).lean(),
-    AdmissionApplicationModel.find({ enquiry: e._id }).sort({ createdAt: 1 }).lean(),
-    AppointmentModel.find({ enquiry: e._id }).sort({ startsAt: -1 }).lean(),
+    eventsOf(e._id, false),
+    applicationsOf(e._id),
+    appointmentsOf(e._id),
   ]);
-  const people = await names(UserModel, [e.assignedTo, ...appointments.map((a) => a.counsellor)].filter(Boolean), 'name email');
+  const people = await named.people([e.assignedTo, ...appointments.map((a) => a.counsellor)]);
   const assigned = e.assignedTo ? people.get(String(e.assignedTo)) : null;
   return {
     id: String(e._id),

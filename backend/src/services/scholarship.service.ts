@@ -380,10 +380,11 @@ export async function adminScholarshipApplications(q: { status?: string; scholar
     parts.push(Prisma.sql`(a.reference ILIKE ${like} OR a."studentSnapshot"->>'name' ILIKE ${like} OR a."studentSnapshot"->>'email' ILIKE ${like} OR a."scholarshipName" ILIKE ${like})`);
   }
   const where = Prisma.join(parts, ' AND ');
-  const [pageIds, [{ n: total }]] = await Promise.all([
+  const [pageIds, countRows] = await Promise.all([
     prisma.$queryRaw<Array<{ id: string }>>`SELECT a.id FROM scholarship_applications a WHERE ${where} ORDER BY a."createdAt" DESC, a.id DESC OFFSET ${(q.page - 1) * q.limit} LIMIT ${q.limit}`,
     prisma.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM scholarship_applications a WHERE ${where}`,
   ]);
+  const total = countRows[0]?.n ?? 0;
   const rows = new Map((await prisma.scholarshipApplication.findMany({ where: { id: { in: pageIds.map((r) => r.id) } } })).map((a) => [a.id, a]));
   return { items: pageIds.map((r) => toAdminApplication(A(rows.get(r.id)!))), meta: pageMeta(q.page, q.limit, total) };
 }

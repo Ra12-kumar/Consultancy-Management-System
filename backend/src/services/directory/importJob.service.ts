@@ -3,12 +3,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Request } from 'express';
 import ExcelJS from 'exceljs';
-import mongoose from 'mongoose';
 import { env } from '../../config/env.js';
-import { CollegeModel, IMPORTABLE_FIELDS, normalizeName } from '../../models/College.js';
-import { CollegeImportJobModel, DirectoryReviewItemModel } from '../../models/Directory.js';
-import { UserModel } from '../../models/User.js';
+import { isUniqueViolation, prisma, type Prisma } from '../../config/database.js';
+import { IMPORTABLE_FIELDS, normalizeName } from '../../models/College.js';
 import { ApiError } from '../../utils/ApiError.js';
+import { isObjectId, newId } from '../../utils/ids.js';
+import { legacyImportJob } from '../legacy.js';
 import { logger } from '../../utils/logger.js';
 import { actorFrom, audit } from '../audit.service.js';
 import { pageMeta } from '../catalog.service.js';
@@ -17,7 +17,8 @@ import { LocationCache, slugify } from './geo.js';
 import { importerById, mapHeaders, type ImporterDef, type Institution } from './importers.js';
 import { invalidateDirectoryCache } from './cache.js';
 
-type Lean = Record<string, any> & { _id: mongoose.Types.ObjectId }; // eslint-disable-line @typescript-eslint/no-explicit-any
+type Lean = Record<string, any> & { _id: string }; // eslint-disable-line @typescript-eslint/no-explicit-any
+const J = (j: Parameters<typeof legacyImportJob>[0]) => legacyImportJob(j) as unknown as Lean;
 const BATCH = 500;
 const MAX_ROW_ERRORS = 200;
 const LOCK = 'college-import';
@@ -70,7 +71,7 @@ export async function readRows(file: string, format: 'xlsx' | 'csv', def: Import
 // ---- Creating and listing jobs ----
 
 const toJob = (j: Lean) => ({
-  id: String(j._id),
+  id: j._id,
   importer: j.importer,
   sourceName: j.sourceName,
   fileName: j.fileName,
@@ -107,40 +108,43 @@ export async function createImportJob(req: Request, input: { importer: string; s
     await fs.rm(full, { force: true });
     throw err;
   }
-  const job = await CollegeImportJobModel.create({
-    importer: def.id,
-    sourceName: def.sourceName,
-    sourceUrl: def.sourceUrl,
-    fileName: path.basename(file.originalname).replace(/[^\w.\- ()]/g, '_').slice(-200) || 'upload',
-    fileKey: key,
-    fileSha256: createHash('sha256').update(file.buffer).digest('hex'),
-    sourceDataDate: input.sourceDataDate,
-    fullSnapshot: input.fullSnapshot,
-    startedBy: req.user!.id,
+  const job = await prisma.collegeImportJob.create({
+    data: {
+      importer: def.id,
+      sourceName: def.sourceName,
+      sourceUrl: def.sourceUrl,
+      fileName: path.basename(file.originalname).replace(/[^\w.\- ()]/g, '_').slice(-200) || 'upload',
+      fileKey: key,
+      fileSha256: createHash('sha256').update(file.buffer).digest('hex'),
+      sourceDataDate: input.sourceDataDate,
+      fullSnapshot: input.fullSnapshot,
+      startedById: req.user!.id,
+    },
   });
-  await audit(actorFrom(req), 'directory.import_queued', { type: 'college_import', id: String(job._id) }, req, { importer: def.id, file: job.fileName });
+  await audit(actorFrom(req), 'directory.import_queued', { type: 'college_import', id: job.id }, req, { importer: def.id, file: job.fileName });
   kickImports();
-  return toJob(job.toObject() as Lean);
+  return toJob(J(job));
 }
 
 export async function listImportJobs({ page, limit }: { page: number; limit: number }) {
-  const [items, total] = await Promise.all([CollegeImportJobModel.find().sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(), CollegeImportJobModel.countDocuments()]);
-  return { items: (items as Lean[]).map(toJob), meta: pageMeta(page, limit, total) };
+  const [items, total] = await Promise.all([prisma.collegeImportJob.findMany({ orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: (page - 1) * limit, take: limit }), prisma.collegeImportJob.count()]);
+  return { items: items.map((j) => toJob(J(j))), meta: pageMeta(page, limit, total) };
 }
 
 export async function importJob(id: string) {
-  const j = await CollegeImportJobModel.findById(id).lean();
+  const j = isObjectId(id) ? await prisma.collegeImportJob.findUnique({ where: { id } }) : null;
   if (!j) throw ApiError.notFound('Import not found');
-  return toJob(j as Lean);
+  return toJob(J(j));
 }
 
 // Failed or interrupted jobs continue from their last checkpoint.
 export async function retryImportJob(id: string, req: Request) {
-  const j = await CollegeImportJobModel.findOneAndUpdate({ _id: id, status: { $in: ['failed', 'interrupted'] } }, { $set: { status: 'queued', failure: '' } }, { new: true }).lean();
-  if (!j) throw new ApiError(409, 'NOT_RETRYABLE', 'Only a failed or interrupted import can be retried');
+  const r = isObjectId(id) ? await prisma.collegeImportJob.updateMany({ where: { id, status: { in: ['failed', 'interrupted'] } }, data: { status: 'queued', failure: '' } }) : { count: 0 };
+  if (r.count !== 1) throw new ApiError(409, 'NOT_RETRYABLE', 'Only a failed or interrupted import can be retried');
+  const j = (await prisma.collegeImportJob.findUnique({ where: { id } }))!;
   await audit(actorFrom(req), 'directory.import_retried', { type: 'college_import', id }, req, { from: j.checkpoint });
   kickImports();
-  return toJob(j as Lean);
+  return toJob(J(j));
 }
 
 // ---- Running ----
@@ -164,41 +168,38 @@ type Counts = { processed: number; created: number; updated: number; unchanged: 
 
 async function processBatch(job: Lean, rows: Array<{ row: number; value: Institution }>, places: LocationCache, now: Date, counts: Counts) {
   const codes = rows.map((r) => r.value.aisheCode).filter(Boolean) as string[];
-  const existing = new Map(((await CollegeModel.find({ aisheCode: { $in: codes } }).select('aisheCode name type ownership category subtype state district areaType yearEstablished affiliatedUniversity lockedFields status source').lean()) as Lean[]).map((c) => [c.aisheCode as string, c]));
+  const existing = new Map((await prisma.college.findMany({ where: { aisheCode: { in: codes } } })).map((c) => [c.aisheCode as string, c as unknown as Lean]));
   // Possible duplicates for new institutions: same name and state, but no AISHE code (e.g. added by hand).
   const fresh = rows.filter((r) => !existing.has(r.value.aisheCode!));
-  const lookalikes = fresh.length
-    ? ((await CollegeModel.find({ normalizedName: { $in: fresh.map((r) => normalizeName(r.value.name)) }, aisheCode: null }).select('normalizedName state').lean()) as Lean[])
-    : [];
-  const ops: mongoose.AnyBulkWriteOperation[] = [];
-  const reviews: Array<Record<string, unknown>> = [];
+  const lookalikes = fresh.length ? await prisma.college.findMany({ where: { normalizedName: { in: fresh.map((r) => normalizeName(r.value.name)) }, aisheCode: null }, select: { id: true, normalizedName: true, state: true }, orderBy: { id: 'asc' } }) : [];
+  const inserts: Prisma.CollegeCreateManyInput[] = [];
+  const updates: Array<{ id: string; data: Prisma.CollegeUncheckedUpdateInput }> = [];
+  const reviews: Array<{ kind: string; collegeId: string; otherCollegeId: string | null; field: string; currentValue?: unknown; incomingValue?: unknown; reason: string; jobId: string }> = [];
+  const source = { sourceName: job.sourceName, sourceUrl: job.sourceUrl, sourceImporter: job.importer, sourceLastSeenAt: now, sourceJobId: job._id };
   for (const { value } of rows) {
     const locationIds = await places.place(value.state, value.district);
     const current = existing.get(value.aisheCode!);
-    const sourceSet = { 'source.name': job.sourceName, 'source.url': job.sourceUrl, 'source.importer': job.importer, 'source.lastSeenAt': now, 'source.job': job._id };
     if (!current) {
       const twin = lookalikes.find((l) => l.normalizedName === normalizeName(value.name) && l.state === value.state);
-      const _id = new mongoose.Types.ObjectId();
-      ops.push({
-        insertOne: {
-          document: {
-            _id,
-            ...pickInstitutionFields(value),
-            aisheCode: value.aisheCode,
-            slug: slugFor(value),
-            normalizedName: normalizeName(value.name),
-            // Basic listings are public at once, unless they may duplicate an existing record.
-            status: twin ? 'needs_review' : 'published',
-            listingLevel: 'basic',
-            locationIds,
-            source: { name: job.sourceName, url: job.sourceUrl, importer: job.importer, firstImportedAt: now, lastSyncedAt: now, lastSeenAt: now, job: job._id },
-          },
-        },
+      const id = newId();
+      inserts.push({
+        id,
+        ...(pickInstitutionFields(value) as Omit<Prisma.CollegeCreateManyInput, 'slug'>),
+        aisheCode: value.aisheCode,
+        slug: slugFor(value),
+        normalizedName: normalizeName(value.name),
+        // Basic listings are public at once, unless they may duplicate an existing record.
+        status: twin ? 'needs_review' : 'published',
+        listingLevel: 'basic',
+        locationIds,
+        ...source,
+        sourceFirstImportedAt: now,
+        sourceLastSyncedAt: now,
       });
       counts.created += 1;
       if (twin) {
         counts.duplicates += 1;
-        reviews.push({ kind: 'possible_duplicate', college: _id, otherCollege: twin._id, reason: 'Same name and state as an existing record without an AISHE code', job: job._id });
+        reviews.push({ kind: 'possible_duplicate', collegeId: id, otherCollegeId: twin.id, field: '', reason: 'Same name and state as an existing record without an AISHE code', jobId: job._id });
       }
       continue;
     }
@@ -210,24 +211,34 @@ async function processBatch(job: Lean, rows: Array<{ row: number; value: Institu
       if ((current.lockedFields ?? []).includes(field)) {
         // An admin verified this field: keep it and ask for a decision.
         counts.conflicts += 1;
-        reviews.push({ kind: 'field_conflict', college: current._id, field, currentValue: current[field] ?? null, incomingValue: next ?? null, reason: `${job.sourceName} has a different value`, job: job._id });
+        reviews.push({ kind: 'field_conflict', collegeId: current.id, otherCollegeId: null, field, currentValue: current[field] ?? null, incomingValue: next ?? null, reason: `${job.sourceName} has a different value`, jobId: job._id });
       } else set[field] = next;
     }
     if (Object.keys(set).length) {
       if (set.name) set.normalizedName = normalizeName(String(set.name));
       if (set.state || set.district) set.locationIds = locationIds;
-      ops.push({ updateOne: { filter: { _id: current._id }, update: { $set: { ...set, ...sourceSet, 'source.lastSyncedAt': now } } } });
+      updates.push({ id: current.id, data: { ...set, ...source, sourceLastSyncedAt: now } as Prisma.CollegeUncheckedUpdateInput });
       counts.updated += 1;
     } else {
-      ops.push({ updateOne: { filter: { _id: current._id }, update: { $set: sourceSet } } });
+      updates.push({ id: current.id, data: source });
       counts.unchanged += 1;
     }
   }
-  if (ops.length) await CollegeModel.bulkWrite(ops, { ordered: false });
-  for (const r of reviews) {
-    // One open item per college/kind/field; a repeat import refreshes it instead of adding another.
-    await DirectoryReviewItemModel.updateOne({ college: r.college, kind: r.kind, field: r.field ?? '', otherCollege: r.otherCollege ?? null, status: 'open' }, { $set: r }, { upsert: true });
-  }
+  // The whole batch is saved together, so a checkpoint never covers half a batch.
+  await prisma.$transaction(
+    async (tx) => {
+      if (inserts.length) await tx.college.createMany({ data: inserts });
+      for (const u of updates) await tx.college.update({ where: { id: u.id }, data: u.data });
+      for (const r of reviews) {
+        // One open item per college/kind/field; a repeat import refreshes it instead of adding another.
+        const data = { kind: r.kind, collegeId: r.collegeId, otherCollegeId: r.otherCollegeId, field: r.field, currentValue: (r.currentValue ?? null) as Prisma.InputJsonValue, incomingValue: (r.incomingValue ?? null) as Prisma.InputJsonValue, reason: r.reason, jobId: r.jobId };
+        const open = await tx.directoryReviewItem.findFirst({ where: { collegeId: r.collegeId, kind: r.kind, field: r.field, otherCollegeId: r.otherCollegeId, status: 'open' }, select: { id: true } });
+        if (open) await tx.directoryReviewItem.update({ where: { id: open.id }, data });
+        else await tx.directoryReviewItem.create({ data });
+      }
+    },
+    { timeout: 120_000 },
+  );
 }
 
 async function withRetry<T>(fn: () => Promise<T>, label: string) {
@@ -235,7 +246,7 @@ async function withRetry<T>(fn: () => Promise<T>, label: string) {
     try {
       return await fn();
     } catch (err) {
-      const transient = /Mongo(Network|ServerSelection|NotConnected)|timed out/i.test(`${(err as Error).name} ${(err as Error).message}`);
+      const transient = /P1001|P1002|P1017|P2024|ECONNRESET|ETIMEDOUT|Connection terminated|timed out/i.test(`${(err as { code?: string }).code ?? ''} ${(err as Error).name} ${(err as Error).message}`);
       if (!transient || attempt >= 3) throw err;
       logger.warn({ label, attempt }, 'Import step failed temporarily; retrying');
       await new Promise((r) => setTimeout(r, 1000 * attempt));
@@ -243,15 +254,15 @@ async function withRetry<T>(fn: () => Promise<T>, label: string) {
   }
 }
 
-export async function runImportJob(jobId: mongoose.Types.ObjectId) {
-  const job = (await CollegeImportJobModel.findById(jobId).lean()) as Lean;
+export async function runImportJob(jobId: string) {
+  const job = J((await prisma.collegeImportJob.findUnique({ where: { id: jobId } }))!);
   const def = importerById(job.importer)!;
   const now = new Date();
   const counts: Counts = { processed: 0, created: 0, updated: 0, unchanged: 0, skipped: 0, rejected: 0, duplicates: 0, conflicts: 0, ...(job.counts ?? {}) };
   const rowErrors: Array<{ row: number; code: string; message: string }> = [...(job.rowErrors ?? [])];
   const format = job.fileKey.endsWith('.xlsx') ? 'xlsx' : 'csv';
   const { rows, rowNumbers } = await readRows(path.join(env.uploadDir, job.fileKey), format, def);
-  await CollegeImportJobModel.updateOne({ _id: job._id }, { $set: { totalRows: rows.length } });
+  await prisma.collegeImportJob.update({ where: { id: job._id }, data: { totalRows: rows.length } });
   const places = new LocationCache();
   const seen = new Set<string>();
   for (let start = job.checkpoint; start < rows.length; start += BATCH) {
@@ -280,10 +291,10 @@ export async function runImportJob(jobId: mongoose.Types.ObjectId) {
     });
     await withRetry(() => processBatch(job, batch, places, now, counts), 'batch');
     // Checkpoint: a restart continues from here.
-    await CollegeImportJobModel.updateOne({ _id: job._id }, { $set: { checkpoint: Math.min(start + BATCH, rows.length), counts, rowErrors } });
+    await prisma.collegeImportJob.update({ where: { id: job._id }, data: { checkpoint: Math.min(start + BATCH, rows.length), counts, rowErrors } });
   }
   // Records of this source missing from a full snapshot are reported (never deleted).
-  const missing = job.fullSnapshot ? await CollegeModel.countDocuments({ 'source.importer': def.id, 'source.lastSeenAt': { $lt: job.createdAt } }) : 0;
+  const missing = job.fullSnapshot ? await prisma.college.count({ where: { sourceImporter: def.id, sourceLastSeenAt: { lt: job.createdAt } } }) : 0;
   return { counts, rowErrors, missing };
 }
 
@@ -303,20 +314,25 @@ export async function processImportQueue() {
       for (;;) {
         let job: Lean | null = null;
         try {
-          job = (await CollegeImportJobModel.findOneAndUpdate({ status: 'queued' }, { $set: { status: 'running', lock: LOCK, startedAt: new Date() }, $inc: { attempts: 1 } }, { sort: { createdAt: 1 }, new: true }).lean()) as Lean | null;
+          // The oldest queued job; the unique lock index allows only one running import across all servers.
+          const [claimed] = await prisma.$queryRaw<Array<{ id: string }>>`
+            UPDATE college_import_jobs SET status = 'running', lock = ${LOCK}, "startedAt" = now(), attempts = attempts + 1, "updatedAt" = now()
+            WHERE id = (SELECT id FROM college_import_jobs WHERE status = 'queued' ORDER BY "createdAt", id LIMIT 1 FOR UPDATE SKIP LOCKED)
+            RETURNING id`;
+          job = claimed ? J((await prisma.collegeImportJob.findUnique({ where: { id: claimed.id } }))!) : null;
         } catch (err) {
-          if ((err as { code?: number }).code === 11000) break; // another import is running
+          if (isUniqueViolation(err) || /import_single_runner|23505/.test(String((err as Error).message))) break; // another import is running
           throw err;
         }
         if (!job) break;
         try {
           const { counts, rowErrors, missing } = await runImportJob(job._id);
           const status = counts.rejected > 0 ? 'completed_with_errors' : 'completed';
-          await CollegeImportJobModel.updateOne({ _id: job._id }, { $set: { status, lock: null, finishedAt: new Date(), counts, rowErrors, failure: missing ? `${missing} earlier record(s) from this source were not in this file (kept, marked as not seen).` : '' } });
+          await prisma.collegeImportJob.update({ where: { id: job._id }, data: { status, lock: null, finishedAt: new Date(), counts, rowErrors, failure: missing ? `${missing} earlier record(s) from this source were not in this file (kept, marked as not seen).` : '' } });
           await notifyAdmins(job, status, counts);
         } catch (err) {
-          logger.error({ err: { name: (err as Error).name, message: (err as Error).message }, job: String(job._id) }, 'College import failed');
-          await CollegeImportJobModel.updateOne({ _id: job._id }, { $set: { status: 'failed', lock: null, finishedAt: new Date(), failure: err instanceof ApiError ? err.message : 'The import stopped because of an unexpected error. Already imported batches are kept; retry to continue.' } });
+          logger.error({ err: { name: (err as Error).name, message: (err as Error).message }, job: job._id }, 'College import failed');
+          await prisma.collegeImportJob.update({ where: { id: job._id }, data: { status: 'failed', lock: null, finishedAt: new Date(), failure: err instanceof ApiError ? err.message : 'The import stopped because of an unexpected error. Already imported batches are kept; retry to continue.' } });
           await notifyAdmins(job, 'failed');
         }
         invalidateDirectoryCache();
@@ -334,17 +350,17 @@ export function kickImports() {
 
 // After a restart, a job left "running" was interrupted: release it so it can be retried from its checkpoint.
 export async function recoverInterruptedImports() {
-  const r = await CollegeImportJobModel.updateMany({ status: 'running' }, { $set: { status: 'interrupted', lock: null, failure: 'The server restarted during this import. Retry to continue from the last checkpoint.' } });
-  if (r.modifiedCount) logger.warn({ count: r.modifiedCount }, 'Marked interrupted college imports');
+  const r = await prisma.collegeImportJob.updateMany({ where: { status: 'running' }, data: { status: 'interrupted', lock: null, failure: 'The server restarted during this import. Retry to continue from the last checkpoint.' } });
+  if (r.count) logger.warn({ count: r.count }, 'Marked interrupted college imports');
 }
 
 // Emails catalogue admins when an import fails, or when it changes many records (a material source change).
 async function notifyAdmins(job: Lean, status: string, counts?: Counts) {
   const material = counts && counts.processed > 0 && (counts.updated + counts.created) / counts.processed > 0.05;
   if (status === 'completed' && !material) return;
-  const admins = await UserModel.find({ role: 'admin', status: 'active', permissions: 'catalog.manage' }).select('email name').lean();
+  const admins = await prisma.user.findMany({ where: { role: 'admin', status: 'active', permissions: { has: 'catalog.manage' } }, select: { email: true, name: true } });
   const summary = status === 'failed' ? 'failed' : counts ? `${counts.created} new, ${counts.updated} updated, ${counts.rejected} rejected, ${counts.conflicts} conflicts, ${counts.duplicates} possible duplicates` : status;
   for (const a of admins) {
-    await safeEmail({ to: a.email, template: 'import_report', params: { name: a.name, source: job.sourceName, file: job.fileName, status, summary, link: frontendLink('/admin/college-data') }, dedupeKey: `import:${String(job._id)}:${status}:${a.email}` });
+    await safeEmail({ to: a.email, template: 'import_report', params: { name: a.name, source: job.sourceName, file: job.fileName, status, summary, link: frontendLink('/admin/college-data') }, dedupeKey: `import:${job._id}:${status}:${a.email}` });
   }
 }

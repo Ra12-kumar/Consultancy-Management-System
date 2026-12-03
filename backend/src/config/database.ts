@@ -28,7 +28,7 @@ export async function connectDatabase(url: string = env.DATABASE_URL, { attempts
   state = 'connecting';
   for (let attempt = 1; ; attempt += 1) {
     try {
-      const [{ db }] = await prisma.$queryRaw<Array<{ db: string }>>`SELECT current_database() AS db`;
+      const db = (await prisma.$queryRaw<Array<{ db: string }>>`SELECT current_database() AS db`)[0]?.db;
       state = 'connected';
       logger.info({ database: db }, 'PostgreSQL connected');
       return prisma;
