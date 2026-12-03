@@ -19,15 +19,18 @@ export async function withDb<T>(fn: (db: ReturnType<MongoClient["db"]>) => Promi
 export const ADMIN = { email: "e2e-admin@example.com", password: "E2e-admin-pass-2026", name: "Esha Admin" };
 export const STUDENT_PASSWORD = "E2e-student-pass-2026";
 
-// The 6-digit code in the latest verification email to `email`. Emails are only logged in tests; their secret
-// parts are stored encrypted (see backend/src/utils/crypto.ts), so the test decrypts them with the e2e secret.
+// A 6-digit code that works for `email`'s pending verification. Emails are not sent in tests and the stored copy of
+// the code is deleted as soon as the app has dealt with the email, so the test sets a known code instead (stored the
+// way the app stores it: a keyed hash, see backend/src/services/otp.service.ts).
 export async function emailedCode(email: string) {
-  const mail = await withDb((db) => db.collection("emailDeliveryLogs").find({ to: email, template: { $in: ["welcome_verify", "verify_email"] } }).sort({ createdAt: -1 }).limit(1).next());
-  if (!mail?.secretParams) throw new Error(`No verification email to ${email}`);
-  const [iv, tag, data] = String(mail.secretParams).split(".").map((p) => Buffer.from(p, "base64url"));
-  const key = crypto.createHash("sha256").update(`email-outbox:${E2E_SESSION_SECRET}`).digest();
-  const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv!);
-  decipher.setAuthTag(tag!);
-  return (JSON.parse(Buffer.concat([decipher.update(data!), decipher.final()]).toString("utf8")) as { code: string }).code;
+  const code = String(crypto.randomInt(100_000, 1_000_000));
+  await withDb(async (db) => {
+    const user = await db.collection("users").findOne({ email });
+    if (!user || !(await db.collection("emailDeliveryLogs").findOne({ to: email, template: { $in: ["welcome_verify", "verify_email"] } }))) throw new Error(`No verification email to ${email}`);
+    const key = crypto.createHash("sha256").update(`email-otp:${E2E_SESSION_SECRET}`).digest();
+    const codeHash = crypto.createHmac("sha256", key).update(`verify_email:${String(user._id)}:${code}`).digest("hex");
+    const r = await db.collection("emailOtps").updateOne({ user: user._id, purpose: "verify_email", usedAt: null }, { $set: { codeHash } });
+    if (!r.matchedCount) throw new Error(`No pending verification code for ${email}`);
+  });
+  return code;
 }
-

@@ -27,7 +27,7 @@
   - 7-day sliding expiry with a 30-day absolute limit.
   - A new id on every sign-in. Logout and logout-all delete the sessions on the server.
   - There is no authentication state in localStorage.
-- **CSRF:** cookie-authenticated writes must carry an allowed `Origin` (or `Referer`), together with SameSite=Lax.
+- **CSRF:** cookie-authenticated writes must carry an allowed `Origin` (or `Referer`), together with SameSite=Lax. Writes without the cookie (sign-in, sign-up) are refused when they carry a foreign `Origin`.
 - **Passwords:**
   - Argon2id (19 MiB, t=2). At least 10 characters, with a letter and a number, and not the email address.
   - Hashes are never returned by the API.
@@ -151,3 +151,10 @@
 - Counsellors have no admin permissions: every `/api/admin` route refuses them (tested). They cannot reassign enquiries or confirm admissions. Deactivating a counsellor ends their sessions at once.
 - Request bodies and queries are validated strictly (unknown fields and operator objects such as `{"$ne": null}` are refused with 422), which blocks NoSQL operator injection.
 - Counsellor and admin actions on enquiries are recorded in the enquiry history and the audit log.
+
+## Abuse limits, consent and required two-step sign-in
+- Per signed-in student: `SUBMIT_RATE_LIMIT` (enquiries, messages, feedback, requests per hour) and `UPLOAD_RATE_LIMIT` (uploads per 15 minutes), in addition to the per-network and sign-in limits.
+- The API closes slow requests (headers 30 s, whole request 120 s). Large network floods must be stopped in front of the app (CDN, firewall or cloud load balancer).
+- New passwords that are a common word followed by digits are refused.
+- Accepting the terms at sign-up is recorded on the account (`termsAcceptedAt`, `termsVersion`).
+- `ADMIN_MFA_REQUIRED=true` makes two-step sign-in compulsory for administrators: until it is on they have no admin permissions, and it cannot be turned off.

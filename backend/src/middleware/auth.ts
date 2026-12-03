@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
+import { env } from '../config/env.js';
 import type { Permission, Role } from '../models/User.js';
 import { sessionUser } from '../services/session.service.js';
 import { ApiError } from '../utils/ApiError.js';
@@ -11,6 +12,8 @@ export type AuthUser = {
   permissions: Permission[];
   emailVerified: boolean;
   sessionId: string;
+  // An admin who must turn on two-step sign-in first; until then they hold no permissions.
+  mfaSetupRequired: boolean;
 };
 
 declare module 'express-serve-static-core' {
@@ -24,12 +27,14 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
   const found = await sessionUser(req);
   if (!found) return next(ApiError.unauthorized('Please sign in to continue'));
   const u = found.user;
+  const mfaSetupRequired = env.ADMIN_MFA_REQUIRED && u.role === 'admin' && !u.mfa?.enabled;
   req.user = {
     id: String(u._id),
     name: u.name,
     email: u.email,
     role: u.role as Role,
-    permissions: (u.role === 'admin' ? u.permissions : []) as Permission[],
+    permissions: (u.role === 'admin' && !mfaSetupRequired ? u.permissions : []) as Permission[],
+    mfaSetupRequired,
     emailVerified: Boolean(u.emailVerifiedAt),
     sessionId: found.sessionId,
   };
@@ -43,6 +48,11 @@ export function requireRole(...roles: Role[]) {
     return next();
   };
   return Object.assign(mw, { openapi: { roles } });
+}
+
+export function requireAdminMfa(req: Request, _res: Response, next: NextFunction) {
+  if (req.user?.mfaSetupRequired) return next(new ApiError(403, 'MFA_SETUP_REQUIRED', 'Turn on two-step sign-in (Admin > Settings) to use admin functions.'));
+  return next();
 }
 
 // Admin with a specific permission (least privilege).

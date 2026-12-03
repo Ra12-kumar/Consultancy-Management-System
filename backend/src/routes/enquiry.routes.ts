@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import * as c from '../controllers/enquiry.controller.js';
 import { authenticate, requirePermission, requireRole, requireVerifiedEmail } from '../middleware/auth.js';
+import { submitLimiter } from '../middleware/rateLimits.js';
 import { validate } from '../middleware/validate.js';
 import * as v from '../validators/enquiry.validators.js';
 
@@ -9,11 +10,11 @@ const student = [authenticate, requireRole('student')];
 const write = [...student, requireVerifiedEmail];
 
 export const enquiryRouter = Router();
-enquiryRouter.post('/', ...write, validate({ body: v.createEnquiryBody }), c.createEnquiry);
+enquiryRouter.post('/', ...write, submitLimiter, validate({ body: v.createEnquiryBody }), c.createEnquiry);
 enquiryRouter.get('/', ...student, c.myEnquiries);
 enquiryRouter.get('/:reference', ...student, validate({ params: v.referenceParams }), c.myEnquiry);
-enquiryRouter.post('/:reference/messages', ...write, validate({ params: v.referenceParams, body: v.messageBody }), c.studentMessage);
-enquiryRouter.post('/:reference/callback-request', ...write, validate({ params: v.referenceParams, body: v.callbackRequestBody }), c.requestCallback);
+enquiryRouter.post('/:reference/messages', ...write, submitLimiter, validate({ params: v.referenceParams, body: v.messageBody }), c.studentMessage);
+enquiryRouter.post('/:reference/callback-request', ...write, submitLimiter, validate({ params: v.referenceParams, body: v.callbackRequestBody }), c.requestCallback);
 enquiryRouter.post('/:reference/withdraw', ...write, validate({ params: v.referenceParams, body: v.reasonBody }), c.withdraw);
 
 export const appointmentRouter = Router();

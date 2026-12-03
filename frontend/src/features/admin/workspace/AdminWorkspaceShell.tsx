@@ -23,6 +23,7 @@ type SummaryCounts = { totals?: { students: number }; students: { total: number 
 const BASE = "/admin";
 import { adminChrome } from "./chrome";
 import AdminLoading from "./AdminLoading";
+import { MfaCard } from "@/features/admin/stage7/AdminStage7";
 
 function Brand() {
   return (
@@ -36,7 +37,7 @@ function Brand() {
 const initial = (name: string) => name.trim().charAt(0).toUpperCase() || "A";
 
 export default function AdminWorkspaceShell({ groups, children }: { groups: WorkspaceGroup[]; children: ReactNode }) {
-  const { status, user, signOut } = useAuth();
+  const { status, user, signOut, refresh } = useAuth();
   const pathname = usePathname();
   const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -229,7 +230,21 @@ export default function AdminWorkspaceShell({ groups, children }: { groups: Work
           </div>
         </header>
         <main id="main" className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-          {children}
+          {user.mfaSetupRequired ? (
+            <div className="max-w-2xl space-y-4">
+              <Alert tone="warning" title="Turn on two-step sign-in to continue">
+                Administrators must protect their account with an authenticator app before using the admin area.
+              </Alert>
+              <MfaCard />
+              {user.mfaEnabled && (
+                <button type="button" onClick={() => void refresh()} className="min-h-11 rounded-xl bg-primary px-5 text-sm font-semibold text-primary-fg">
+                  I saved my recovery codes: continue
+                </button>
+              )}
+            </div>
+          ) : (
+            children
+          )}
         </main>
       </div>
     </div>

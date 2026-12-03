@@ -5,6 +5,7 @@ import { SessionModel } from '../src/models/Session.js';
 import { UserModel } from '../src/models/User.js';
 import { PASSWORD, client, codeFromEmail, outbox, registerStudent, tokenFromEmail, useTestDb } from './helpers.js';
 import { processEmailQueue } from '../src/services/emailWorker.js';
+import { issueToken } from '../src/services/token.service.js';
 
 useTestDb();
 
@@ -219,5 +220,25 @@ describe('password reset and change', () => {
     expect((await c.post('/api/auth/change-password', { currentPassword: PASSWORD, newPassword: 'New-pass-2026x' })).status).toBe(200);
     expect((await c.get('/api/auth/me')).status).toBe(200);
     expect((await other.get('/api/auth/me')).status).toBe(401);
+  });
+
+  it('cancels an unused invite link when the password is reset', async () => {
+    const { email } = await registerStudent();
+    const user = await UserModel.findOne({ email }).lean();
+    const { token: invite } = await issueToken(String(user!._id), 'set_password');
+    await client().post('/api/auth/forgot-password', { email });
+    const reset = await tokenFromEmail(email, '/reset-password');
+    expect((await client().post('/api/auth/reset-password', { token: reset, password: 'New-pass-2026x' })).status).toBe(200);
+    expect((await client().post('/api/auth/set-password', { token: invite, password: 'Other-pass-2026' })).body.error.code).toBe('INVALID_TOKEN');
+    expect((await client().post('/api/auth/login', { email, password: 'New-pass-2026x' })).status).toBe(200);
+  });
+
+  it('cancels an unused reset link when the password is changed', async () => {
+    const { c, email } = await registerStudent();
+    await client().post('/api/auth/forgot-password', { email });
+    const token = await tokenFromEmail(email, '/reset-password');
+    expect((await c.post('/api/auth/change-password', { currentPassword: PASSWORD, newPassword: 'New-pass-2026x' })).status).toBe(200);
+    expect((await client().post('/api/auth/reset-password', { token, password: 'Other-pass-2026' })).body.error.code).toBe('INVALID_TOKEN');
+    expect((await client().post('/api/auth/login', { email, password: 'New-pass-2026x' })).status).toBe(200);
   });
 });

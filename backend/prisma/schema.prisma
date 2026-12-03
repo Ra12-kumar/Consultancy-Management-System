@@ -1,0 +1,1150 @@
+// PostgreSQL (Neon) schema, the equivalent of the Mongoose models in src/models. See docs/POSTGRES_MIGRATION_PLAN.md.
+//
+// Conventions
+// - Ids: every record keeps its 24-character MongoDB id (CHAR(24)); new rows get the same kind of id from the
+//   object_id() function (created in the first migration), so URLs, API answers and audit targets do not change.
+// - Column names are the application's field names (camelCase); table names are snake_case.
+// - Amounts are integer paise. They are stored as double precision, exactly as MongoDB stored them (exact for
+//   whole numbers up to 2^53); a CHECK constraint keeps them whole and non-negative.
+// - Lists that are filtered or joined on are child tables with foreign keys. Data that is only ever read back as a
+//   whole (snapshots, histories, threads, revisions) is JSONB.
+// - Partial unique indexes, CHECK constraints, the append-only triggers and the trigram search indexes cannot be
+//   written in Prisma's schema language; they are in the migration SQL (prisma/migrations).
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------- accounts and security
+
+model User {
+  id                String    @id @default(dbgenerated("object_id()")) @db.Char(24)
+  name              String    @db.VarChar(80)
+  email             String    @unique(map: "user_email_unique") @db.VarChar(254)
+  mobile            String?   @db.VarChar(16)
+  passwordHash      String?
+  role              String    @default("student") @db.VarChar(20)
+  permissions       String[]  @default([])
+  emailVerifiedAt   DateTime? @db.Timestamptz(3)
+  status            String    @default("active") @db.VarChar(20)
+  passwordChangedAt DateTime? @db.Timestamptz(3)
+  termsAcceptedAt   DateTime? @db.Timestamptz(3)
+  termsVersion      String?   @db.VarChar(20)
+  failedLogins      Int       @default(0)
+  lockedUntil       DateTime? @db.Timestamptz(3)
+  lastLoginAt       DateTime? @db.Timestamptz(3)
+  photoFileId       String?   @db.Char(24)
+  anonymisedAt      DateTime? @db.Timestamptz(3)
+  // Two-step sign-in: secrets are encrypted by the app, recovery codes are hashed.
+  mfaEnabled        Boolean   @default(false)
+  mfaSecret         String?
+  mfaPendingSecret  String?
+  mfaRecoveryHashes String[]  @default([])
+  mfaLastStep       Int       @default(0)
+  createdAt         DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @db.Timestamptz(3)
+
+  photoFile                StoredFile?              @relation("UserPhoto", fields: [photoFileId], references: [id], onDelete: SetNull)
+  profile                  StudentProfile?
+  sessions                 Session[]
+  authTokens               AuthToken[]
+  emailOtps                EmailOtp[]
+  invitesUsed              InviteCode[]             @relation("InviteUsedBy")
+  invitesCreated           InviteCode[]             @relation("InviteCreatedBy")
+  enquiries                Enquiry[]                @relation("EnquiryStudent")
+  enquiriesAssigned        Enquiry[]                @relation("EnquiryAssignee")
+  enquiryEvents            EnquiryEvent[]
+  applications             AdmissionApplication[]   @relation("ApplicationStudent")
+  evidenceVerified         AdmissionApplication[]   @relation("ApplicationVerifier")
+  appointmentsAsStudent    Appointment[]            @relation("AppointmentStudent")
+  appointmentsAsCounsellor Appointment[]            @relation("AppointmentCounsellor")
+  callbackLeads            CallbackLead[]
+  shortlists               Shortlist[]
+  savedComparisons         SavedComparison[]
+  feesCreated              CollegeFee[]             @relation("FeeCreatedBy")
+  feesPublished            CollegeFee[]             @relation("FeePublishedBy")
+  scholarshipApplications  ScholarshipApplication[] @relation("ScholarshipApplicant")
+  scholarshipDecisions     ScholarshipApplication[] @relation("ScholarshipDecider")
+  filesOwned               StoredFile[]             @relation("FileOwner")
+  filesUploaded            StoredFile[]             @relation("FileUploader")
+  feedback                 Feedback[]               @relation("FeedbackStudent")
+  testimonialsReviewed     Feedback[]               @relation("TestimonialReviewer")
+  dataRequests             DataRequest[]            @relation("DataRequestStudent")
+  dataRequestsHandled      DataRequest[]            @relation("DataRequestHandler")
+  siteSettingsUpdated      SiteSettings[]
+  templateOverrides        EmailTemplateOverride[]
+  pagesUpdated             ContentPage[]
+  announcements            Announcement[]
+  payments                 Payment[]                @relation("PaymentStudent")
+  paymentsRequested        Payment[]                @relation("PaymentRequester")
+  importJobs               CollegeImportJob[]
+  reviewsResolved          DirectoryReviewItem[]
+
+  @@index([role, createdAt(sort: Desc)], map: "user_role_recent")
+  @@map("users")
+}
+
+model StudentProfile {
+  id               String   @id @default(dbgenerated("object_id()")) @db.Char(24)
+  userId           String   @unique(map: "profile_user_unique") @db.Char(24)
+  // personal
+  city             String   @default("") @db.VarChar(80)
+  state            String   @default("") @db.VarChar(80)
+  guardianName     String   @default("") @db.VarChar(80)
+  guardianPhone    String   @default("") @db.VarChar(16)
+  preferredContact String   @default("email") @db.VarChar(20)
+  // { highestQualification, course, institution, boardOrUniversity, passingYear, score, percentage, entranceExams }
+  academic         Json     @default("{}")
+  // { class10, class12, graduation }
+  marks            Json     @default("{}")
+  // { course, location }
+  preferences      Json     @default("{}")
+  createdAt        DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime @updatedAt @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([state, city], map: "profile_location")
+  @@map("student_profiles")
+}
+
+model Session {
+  id                String   @id @default(dbgenerated("object_id()")) @db.Char(24)
+  tokenHash         String   @unique(map: "session_token_unique") @db.Char(64)
+  userId            String   @db.Char(24)
+  expiresAt         DateTime @db.Timestamptz(3)
+  absoluteExpiresAt DateTime @db.Timestamptz(3)
+  lastSeenAt        DateTime @db.Timestamptz(3)
+  userAgent         String   @default("") @db.VarChar(300)
+  ip                String   @default("") @db.VarChar(60)
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId], map: "session_user")
+  @@index([expiresAt], map: "session_expiry")
+  @@map("sessions")
+}
+
+model AuthToken {
+  id        String    @id @default(dbgenerated("object_id()")) @db.Char(24)
+  type      String    @db.VarChar(20)
+  userId    String    @db.Char(24)
+  tokenHash String    @unique(map: "auth_token_unique") @db.Char(64)
+  expiresAt DateTime  @db.Timestamptz(3)
+  usedAt    DateTime? @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type], map: "auth_token_user_type")
+  @@index([expiresAt], map: "auth_token_expiry")
+  @@map("auth_tokens")
+}
+
+model EmailOtp {
+  id              String    @id @default(dbgenerated("object_id()")) @db.Char(24)
+  userId          String    @db.Char(24)
+  purpose         String    @db.VarChar(20)
+  codeHash        String    @db.Char(64)
+  expiresAt       DateTime  @db.Timestamptz(3)
+  attempts        Int       @default(0)
+  usedAt          DateTime? @db.Timestamptz(3)
+  lastSentAt      DateTime  @db.Timestamptz(3)
+  sendWindowStart DateTime  @db.Timestamptz(3)
+  sendsInWindow   Int       @default(1)
+  createdAt       DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, purpose], map: "otp_user_purpose_unique")
+  @@index([updatedAt], map: "otp_cleanup")
+  @@map("email_otps")
+}
+
+model InviteCode {
+  id             String    @id @default(dbgenerated("object_id()")) @db.Char(24)
+  codeHash       String    @unique(map: "invite_code_unique") @db.Char(64)
+  hint           String    @db.VarChar(4)
+  role           String    @db.VarChar(20)
+  permissions    String[]  @default([])
+  email          String?   @db.VarChar(254)
+  note           String    @default("") @db.VarChar(200)
+  expiresAt      DateTime  @db.Timestamptz(3)
+  usedAt         DateTime? @db.Timestamptz(3)
+  usedById       String?   @db.Char(24)
+  revokedAt      DateTime? @db.Timestamptz(3)
+  createdById    String?   @db.Char(24)
+  createdByLabel String    @default("") @db.VarChar(120)
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(3)
+
+  usedBy    User? @relation("InviteUsedBy", fields: [usedById], references: [id], onDelete: SetNull)
+  createdBy User? @relation("InviteCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([createdAt(sort: Desc)], map: "invite_recent")
+  @@index([expiresAt], map: "invite_expiry")
+  @@map("invite_codes")
+}
+
+// Append-only (enforced by a trigger). The actor is kept as written, without a foreign key, so the record survives
+// whatever happens to the account later.
+model AuditLog {
+  id          String   @id @default(dbgenerated("object_id()")) @db.Char(24)
+  actorUserId String?  @db.Char(24)
+  actorRole   String   @default("system") @db.VarChar(20)
+  actorLabel  String   @db.VarChar(160)
+  action      String   @db.VarChar(80)
+  targetType  String?  @db.VarChar(40)
+  targetId    String?  @db.VarChar(60)
+  ip          String   @default("") @db.VarChar(60)
+  requestId   String   @default("") @db.VarChar(80)
+  metadata    Json?
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([createdAt(sort: Desc)], map: "audit_recent")
+  @@index([actorUserId, createdAt(sort: Desc)], map: "audit_actor")
+  @@index([action, createdAt(sort: Desc)], map: "audit_action")
+  @@map("audit_logs")
+}
+
+// ---------------------------------------------------------------- catalogue
+
+model Location {
+  id        String   @id @default(dbgenerated("object_id()")) @db.Char(24)
+  name      String   @db.VarChar(80)
+  slug      String   @unique(map: "location_slug_unique") @db.VarChar(80)
+  kind      String   @db.VarChar(20)
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(100)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  parents           LocationParent[]   @relation("LocationChild")
+  children          LocationParent[]   @relation("LocationParentOf")
+  colleges          College[]
+  enquiryLinks      EnquiryLocation[]
+  scholarshipStates ScholarshipState[]
+
+  @@index([kind, sortOrder, name], map: "location_kind_order")
+  @@map("locations")
+}
+
+// A location's parents in order (e.g. a city's district, state and region).
+model LocationParent {
+  locationId String @db.Char(24)
+  parentId   String @db.Char(24)
+  position   Int
+
+  location Location @relation("LocationChild", fields: [locationId], references: [id], onDelete: Cascade)
+  parent   Location @relation("LocationParentOf", fields: [parentId], references: [id], onDelete: Restrict)
+
+  @@id([locationId, parentId])
+  @@index([parentId], map: "location_parent_lookup")
+  @@map("location_parents")
+}
+
+model Course {
+  id                    String   @id @default(dbgenerated("object_id()")) @db.Char(24)
+  name                  String   @db.VarChar(80)
+  slug                  String   @unique(map: "course_slug_unique") @db.VarChar(80)
+  level                 String   @db.VarChar(20)
+  category              String   @default("") @db.VarChar(60)
+  typicalDurationMonths Int?
+  isActive              Boolean  @default(true)
+  sortOrder             Int      @default(100)
+  createdAt             DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime @updatedAt @db.Timestamptz(3)
+
+  offerings           CollegeCourse[]
+  fees                CollegeFee[]
+  applications        AdmissionApplication[]
+  enquiryLinks        EnquiryCourse[]
+  scholarshipLinks    ScholarshipCourse[]
+  scholarshipDeclared ScholarshipApplication[]
+  savedComparisons    SavedComparison[]
+
+  @@index([isActive, level, sortOrder], map: "course_listing")
+  @@map("courses")
+}
+
+model College {
+  id                    String    @id @default(dbgenerated("object_id()")) @db.Char(24)
+  name                  String    @db.VarChar(160)
+  slug                  String    @unique(map: "college_slug_unique") @db.VarChar(80)
+  type                  String    @db.VarChar(20)
+  status                String    @default("draft") @db.VarChar(20)
+  locationId            String?   @db.Char(24)
+  city                  String    @default("") @db.VarChar(80)
+  state                 String    @default("") @db.VarChar(80)
+  address               String    @default("") @db.VarChar(300)
+  website               String    @default("") @db.VarChar(300)
+  logoUrl               String    @default("") @db.VarChar(500)
+  logoFileId            String?   @db.Char(24)
+  brochureFileId        String?   @db.Char(24)
+  // { instagram, facebook, youtube, linkedin, x }
+  social                Json      @default("{}")
+  admissionInfo         String    @default("")
+  coverUrl              String    @default("") @db.VarChar(500)
+  about                 String    @default("")
+  // [{ body, grade, validUntil, sourceUrl }]
+  accreditations        Json      @default("[]")
+  approvals             String[]  @default([])
+  admissionProcess      String    @default("")
+  campusInfo            String    @default("")
+  placementInfo         String    @default("")
+  placementVerified     Boolean   @default(false)
+  // { phone, email }
+  contact               Json      @default("{}")
+  featured              Boolean   @default(false)
+  featuredRank          Int?
+  primaryImageId        String?   @db.Char(24)
+  applicationUrl        String    @default("") @db.VarChar(300)
+  eligibility           String    @default("")
+  entranceExams         String[]  @default([])
+  facilities            String[]  @default([])
+  highlights            String[]  @default([])
+  academicSession       String    @default("") @db.VarChar(20)
+  admissionDeadline     DateTime? @db.Timestamptz(3)
+  lastVerifiedAt        DateTime? @db.Timestamptz(3)
+  verificationSource    String    @default("") @db.VarChar(500)
+  isSample              Boolean   @default(false)
+  aisheCode             String?   @db.VarChar(20)
+  category              String?   @db.VarChar(20)
+  ownership             String?   @db.VarChar(20)
+  subtype               String    @default("") @db.VarChar(120)
+  district              String    @default("") @db.VarChar(80)
+  postalCode            String    @default("") @db.VarChar(6)
+  areaType              String?   @db.VarChar(10)
+  yearEstablished       Int?
+  // { name, type }
+  affiliatedUniversity  Json      @default("{}")
+  geoLat                Float?
+  geoLng                Float?
+  aliases               String[]  @default([])
+  regulator             String    @default("") @db.VarChar(120)
+  hostelAvailable       Boolean?
+  listingLevel          String    @default("detailed") @db.VarChar(10)
+  sourceName            String    @default("") @db.VarChar(80)
+  sourceUrl             String    @default("") @db.VarChar(500)
+  sourceFirstImportedAt DateTime? @db.Timestamptz(3)
+  sourceLastSyncedAt    DateTime? @db.Timestamptz(3)
+  sourceLastSeenAt      DateTime? @db.Timestamptz(3)
+  sourceJobId           String?   @db.Char(24)
+  lockedFields          String[]  @default([])
+  verificationNotes     String    @default("")
+  normalizedName        String    @default("")
+  // Derived lists, rebuilt from offerings and locations (npm run catalog:rebuild); searched with GIN indexes.
+  locationIds           String[]  @default([])
+  courseIds             String[]  @default([])
+  feeMinTotalMinor      Float?
+  feeMaxTotalMinor      Float?
+  feeMinAnnualMinor     Float?
+  feeMaxAnnualMinor     Float?
+  feeCurrency           String    @default("INR") @db.VarChar(3)
+  createdAt             DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime  @updatedAt @db.Timestamptz(3)
+
+  location           Location?                @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  logoFile           StoredFile?              @relation("CollegeLogo", fields: [logoFileId], references: [id], onDelete: SetNull)
+  brochureFile       StoredFile?              @relation("CollegeBrochure", fields: [brochureFileId], references: [id], onDelete: SetNull)
+  sourceJob          CollegeImportJob?        @relation(fields: [sourceJobId], references: [id], onDelete: SetNull)
+  images             CollegeImage[]
+  offerings          CollegeCourse[]
+  fees               CollegeFee[]
+  shortlists         Shortlist[]
+  comparisonLinks    SavedComparisonCollege[]
+  enquiryLinks       EnquiryCollege[]
+  applications       AdmissionApplication[]
+  scholarships       Scholarship[]
+  reviewItems        DirectoryReviewItem[]    @relation("ReviewCollege")
+  reviewItemsAsOther DirectoryReviewItem[]    @relation("ReviewOtherCollege")
+
+  @@index([status, featured(sort: Desc), name], map: "college_public_listing")
+  @@index([featured, featuredRank], map: "college_featured_order")
+  @@index([locationIds], type: Gin, map: "college_by_location")
+  @@index([courseIds], type: Gin, map: "college_by_course")
+  @@index([status, feeMinTotalMinor], map: "college_by_fee")
+  @@index([isSample], map: "college_sample")
+  @@index([status, normalizedName], map: "college_by_name")
+  @@index([status, state, district], map: "college_by_place")
+  @@index([status, ownership, category], map: "college_by_kind")
+  @@index([normalizedName, state], map: "college_duplicate_check")
+  @@index([sourceName, sourceLastSeenAt], map: "college_source_freshness")
+  @@index([updatedAt(sort: Desc)], map: "college_admin_recent")
+  @@map("colleges")
+}
+
+model CollegeImage {
+  id        String @id @default(dbgenerated("object_id()")) @db.Char(24)
+  collegeId String @db.Char(24)
+  fileId    String @db.Char(24)
+  alt       String @default("") @db.VarChar(160)
+  position  Int
+
+  college College    @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+  file    StoredFile @relation("CollegeImageFile", fields: [fileId], references: [id], onDelete: Restrict)
+
+  @@unique([collegeId, position], map: "college_image_order")
+  @@map("college_images")
+}
+
+model CollegeCourse {
+  id                  String    @id @default(dbgenerated("object_id()")) @db.Char(24)
+  collegeId           String    @db.Char(24)
+  courseId            String    @db.Char(24)
+  specialization      String    @default("") @db.VarChar(120)
+  durationMonths      Int
+  seats               Int?
+  eligibilityText     String    @default("") @db.VarChar(1000)
+  minPercentage       Float?
+  entranceExams       String[]  @default([])
+  applicationDeadline DateTime? @db.Timestamptz(3)
+  admissionProcess    String    @default("") @db.VarChar(2000)
+  status              String    @default("active") @db.VarChar(20)
+  description         String    @default("") @db.VarChar(2000)
+  mode                String    @default("offline") @db.VarChar(10)
+  minQualification    String?   @db.VarChar(20)
+  imageFileId         String?   @db.Char(24)
+  brochureFileId      String?   @db.Char(24)
+  createdAt           DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime  @updatedAt @db.Timestamptz(3)
+
+  college      College      @relation(fields: [collegeId], references: [id], onDelete: Restrict)
+  course       Course       @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  imageFile    StoredFile?  @relation("OfferingImage", fields: [imageFileId], references: [id], onDelete: SetNull)
+  brochureFile StoredFile?  @relation("OfferingBrochure", fields: [brochureFileId], references: [id], onDelete: SetNull)
+  fees         CollegeFee[]
+
+  @@unique([collegeId, courseId, specialization], map: "offering_unique")
+  @@index([courseId, status, minPercentage], map: "offering_eligibility")
+  @@index([status, mode], map: "offering_browse")
+  @@map("college_courses")
+}
+
+model CollegeFee {
+  id                            String    @id @default(dbgenerated("object_id()")) @db.Char(24)
+  collegeCourseId               String    @db.Char(24)
+  collegeId                     String    @db.Char(24)
+  courseId                      String    @db.Char(24)
+  academicYear                  String    @db.VarChar(7)
+  intake                        String    @default("") @db.VarChar(40)
+  currency                      String    @default("INR") @db.VarChar(3)
+  // [{ key, amountMinor, frequency }]
+  components                    Json      @default("[]")
+  consultancyServiceChargeMinor Float     @default(0)
+  // { type, value, maxMinor, note } or null
+  discount                      Json?
+  paymentSchedule               String    @default("") @db.VarChar(1000)
+  notes                         String    @default("") @db.VarChar(1000)
+  effectiveFrom                 DateTime? @db.Timestamptz(3)
+  lastVerifiedAt                DateTime? @db.Timestamptz(3)
+  sourceRef                     String    @default("") @db.VarChar(500)
+  status                        String    @default("draft") @db.VarChar(20)
+  version                       Int
+  durationMonths                Int
+  officialTotalMinor            Float
+  annualOfficialMinor           Float?
+  hostelAnnualMinor             Float?
+  overallEstimateMinor          Float?
+  createdById                   String?   @db.Char(24)
+  publishedById                 String?   @db.Char(24)
+  publishedAt                   DateTime? @db.Timestamptz(3)
+  createdAt                     DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt                     DateTime  @updatedAt @db.Timestamptz(3)
+
+  collegeCourse CollegeCourse @relation(fields: [collegeCourseId], references: [id], onDelete: Restrict)
+  college       College       @relation(fields: [collegeId], references: [id], onDelete: Restrict)
+  course        Course        @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  createdBy     User?         @relation("FeeCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  publishedBy   User?         @relation("FeePublishedBy", fields: [publishedById], references: [id], onDelete: SetNull)
+
+  @@index([collegeCourseId, academicYear(sort: Desc), version(sort: Desc)], map: "fee_history")
+  @@index([status, courseId, officialTotalMinor], map: "fee_budget_search")
+  @@index([status, courseId, annualOfficialMinor], map: "fee_budget_annual")
+  @@index([collegeId, status], map: "fee_by_college")
+  @@map("college_fees")
+}
+
+model Shortlist {
+  id        String   @id @default(dbgenerated("object_id()")) @db.Char(24)
+  studentId String   @db.Char(24)
+  collegeId String   @db.Char(24)
+  note      String   @default("") @db.VarChar(300)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  student User    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  college College @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, collegeId], map: "shortlist_unique")
+  @@index([collegeId], map: "shortlist_by_college")
+  @@map("shortlists")
+}
+
+model SavedComparison {
+  id        String   @id @default(dbgenerated("object_id()")) @db.Char(24)
+  studentId String   @db.Char(24)
+  name      String   @db.VarChar(80)
+  courseId  String?  @db.Char(24)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  student  User                     @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  course   Course?                  @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  colleges SavedComparisonCollege[]
+
+  @@index([studentId, createdAt(sort: Desc)], map: "comparison_by_student")
+  @@map("saved_comparisons")
+}
+
+model SavedComparisonCollege {
+  comparisonId String @db.Char(24)
+  collegeId    String @db.Char(24)
+  position     Int
+
+  comparison SavedComparison @relation(fields: [comparisonId], references: [id], onDelete: Cascade)
+  college    College         @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+
+  @@id([comparisonId, collegeId])
+  @@index([collegeId], map: "comparison_by_college")
+  @@map("saved_comparison_colleges")
+}
+
+// ---------------------------------------------------------------- enquiries
+
+// Reference numbers (ENQ-2026-000123 …): one row per counter.
+model Counter {
+  id  String @id @db.VarChar(40)
+  seq Int    @default(0)
+
+  @@map("counters")
+}
+
+model Enquiry {
+  id                    String    @id @default(dbgenerated("object_id()")) @db.Char(24)
+  reference             String    @unique(map: "enquiry_reference_unique") @db.VarChar(20)
+  studentId             String    @db.Char(24)
+  status                String    @default("NEW") @db.VarChar(30)
+  // { name, email, mobile, city, state, qualification, percentage, passingYear, cgpa, cgpaScale, entranceExams, marks }
+  studentSnapshot       Json
+  // Copied from the snapshot for filtering and reports.
+  studentState          String    @default("") @db.VarChar(80)
+  studentCity           String    @default("") @db.VarChar(80)
+  specialization        String    @default("") @db.VarChar(120)
+  institutionTypes      String[]  @default([])
+  budgetMinor           Float?
+  hostel                Boolean   @default(false)
+  scholarship           Boolean   @default(false)
+  admissionYear         Int
+  intake                String    @default("") @db.VarChar(40)
+  country               String    @default("") @db.VarChar(60)
+  entranceExamNotes     String    @default("") @db.VarChar(500)
+  counsellingRequest    String    @default("") @db.VarChar(2000)
+  // [{ college, collegeName, course, courseName, fee, version, academicYear, intake, officialTotalMinor, … }]
+  feeEstimates          Json      @default("[]")
+  assignedToId          String?   @db.Char(24)
+  followUpAt            DateTime? @db.Timestamptz(3)
+  studentMessage        String    @default("") @db.VarChar(1000)
+  lastActivityAt        DateTime  @default(now()) @db.Timestamptz(3)
+  idempotencyKey        String    @db.VarChar(64)
+  source                String    @default("direct") @db.VarChar(30)
+  campaign              String    @default("") @db.VarChar(60)
+  callbackTime          String    @default("any") @db.VarChar(20)
+  // callbackRequest (null when none)
+  callbackKind          String?   @db.VarChar(20)
+  callbackPreferredDate DateTime? @db.Timestamptz(3)
+  callbackSlot          String?   @db.VarChar(20)
+  callbackMode          String?   @db.VarChar(10)
+  callbackNote          String?   @db.VarChar(500)
+  callbackRequestedAt   DateTime? @db.Timestamptz(3)
+  callbackHandledAt     DateTime? @db.Timestamptz(3)
+  lastContactAt         DateTime? @db.Timestamptz(3)
+  createdAt             DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime  @updatedAt @db.Timestamptz(3)
+
+  student                 User                     @relation("EnquiryStudent", fields: [studentId], references: [id], onDelete: Restrict)
+  assignedTo              User?                    @relation("EnquiryAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  courses                 EnquiryCourse[]
+  colleges                EnquiryCollege[]
+  locations               EnquiryLocation[]
+  documents               EnquiryDocument[]
+  events                  EnquiryEvent[]
+  applications            AdmissionApplication[]
+  appointments            Appointment[]
+  files                   StoredFile[]
+  scholarshipApplications ScholarshipApplication[]
+  feedback                Feedback[]
+  payments                Payment[]
+
+  @@unique([studentId, idempotencyKey], map: "enquiry_idempotency")
+  @@index([source, createdAt(sort: Desc)], map: "enquiry_by_source")
+  @@index([studentId, createdAt(sort: Desc)], map: "enquiry_by_student")
+  @@index([status, createdAt(sort: Desc)], map: "enquiry_by_status")
+  @@index([assignedToId, status], map: "enquiry_by_counsellor")
+  @@index([assignedToId, followUpAt], map: "enquiry_counsellor_follow_ups")
+  @@index([followUpAt], map: "enquiry_follow_up")
+  @@index([studentState, studentCity], map: "enquiry_by_place")
+  @@index([callbackHandledAt, callbackRequestedAt], map: "enquiry_callback_requests")
+  @@map("enquiries")
+}
+
+// The enquiry's preferred courses, colleges and locations, in the order the student chose them.
+model EnquiryCourse {
+  enquiryId String @db.Char(24)
+  courseId  String @db.Char(24)
+  position  Int
+
+  enquiry Enquiry @relation(fields: [enquiryId], references: [id], onDelete: Cascade)
+  course  Course  @relation(fields: [courseId], references: [id], onDelete: Restrict)
+
+  @@id([enquiryId, courseId])
+  @@index([courseId], map: "enquiry_by_course")
+  @@map("enquiry_courses")
+}
+
+model EnquiryCollege {
+  enquiryId String @db.Char(24)
+  collegeId String @db.Char(24)
+  position  Int
+
+  enquiry Enquiry @relation(fields: [enquiryId], references: [id], onDelete: Cascade)
+  college College @relation(fields: [collegeId], references: [id], onDelete: Restrict)
+
+  @@id([enquiryId, collegeId])
+  @@index([collegeId], map: "enquiry_by_college")
+  @@map("enquiry_colleges")
+}
+
+model EnquiryLocation {
+  enquiryId  String @db.Char(24)
+  locationId String @db.Char(24)
+  position   Int
+
+  enquiry  Enquiry  @relation(fields: [enquiryId], references: [id], onDelete: Cascade)
+  location Location @relation(fields: [locationId], references: [id], onDelete: Restrict)
+
+  @@id([enquiryId, locationId])
+  @@index([locationId], map: "enquiry_by_location")
+  @@map("enquiry_locations")
+}
+
+model EnquiryDocument {
+  id          String    @id @default(dbgenerated("object_id()")) @db.Char(24)
+  enquiryId   String    @db.Char(24)
+  position    Int
+  name        String    @db.VarChar(120)
+  status      String    @default("requested") @db.VarChar(20)
+  note        String    @default("") @db.VarChar(300)
+  requestedAt DateTime  @default(now()) @db.Timestamptz(3)
+  receivedAt  DateTime? @db.Timestamptz(3)
+
+  enquiry Enquiry               @relation(fields: [enquiryId], references: [id], onDelete: Cascade)
+  files   EnquiryDocumentFile[]
+
+  @@unique([enquiryId, position], map: "enquiry_document_order")
+  @@map("enquiry_documents")
+}
+
+model EnquiryDocumentFile {
+  documentId String @db.Char(24)
+  fileId     String @db.Char(24)
+  position   Int
+
+  document EnquiryDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  file     StoredFile      @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@id([documentId, fileId])
+  @@map("enquiry_document_files")
+}
+
+// Append-only (enforced by a trigger).
+model EnquiryEvent {
+  id          String   @id @default(dbgenerated("object_id()")) @db.Char(24)
+  enquiryId   String   @db.Char(24)
+  type        String   @db.VarChar(30)
+  visibility  String   @db.VarChar(10)
+  actorUserId String?  @db.Char(24)
+  actorRole   String   @default("system") @db.VarChar(20)
+  actorName   String   @default("System") @db.VarChar(80)
+  fromStatus  String?  @db.VarChar(30)
+  toStatus    String?  @db.VarChar(30)
+  reason      String   @default("") @db.VarChar(1000)
+  body        String   @default("") @db.VarChar(2000)
+  meta        Json?
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  enquiry   Enquiry @relation(fields: [enquiryId], references: [id], onDelete: Restrict)
+  actorUser User?   @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([enquiryId, createdAt], map: "event_by_enquiry")
+  @@index([visibility, createdAt(sort: Desc)], map: "event_feed")
+  @@map("enquiry_events")
+}
+
+model AdmissionApplication {
+  id                   String    @id @default(dbgenerated("object_id()")) @db.Char(24)
+  reference            String    @unique(map: "application_reference_unique") @db.VarChar(20)
+  enquiryId            String    @db.Char(24)
+  studentId            String    @db.Char(24)
+  collegeId            String    @db.Char(24)
+  courseId             String    @db.Char(24)
+  collegeName          String
+  courseName           String
+  applicationNumber    String    @default("") @db.VarChar(60)
+  status               String    @default("planned") @db.VarChar(20)
+  submittedAt          DateTime? @db.Timestamptz(3)
+  decisionAt           DateTime? @db.Timestamptz(3)
+  evidenceType         String?   @db.VarChar(20)
+  evidenceReference    String    @default("") @db.VarChar(200)
+  evidenceVerifiedById String?   @db.Char(24)
+  evidenceVerifiedAt   DateTime? @db.Timestamptz(3)
+  internalNote         String    @default("") @db.VarChar(1000)
+  createdAt            DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime  @updatedAt @db.Timestamptz(3)
+
+  enquiry            Enquiry @relation(fields: [enquiryId], references: [id], onDelete: Restrict)
+  student            User    @relation("ApplicationStudent", fields: [studentId], references: [id], onDelete: Restrict)
+  college            College @relation(fields: [collegeId], references: [id], onDelete: Restrict)
+  course             Course  @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  evidenceVerifiedBy User?   @relation("ApplicationVerifier", fields: [evidenceVerifiedById], references: [id], onDelete: SetNull)
+
+  @@index([enquiryId], map: "application_by_enquiry")
+  @@index([studentId, createdAt(sort: Desc)], map: "application_by_student")
+  @@index([status, updatedAt(sort: Desc)], map: "application_by_status")
+  @@map("admission_applications")
+}
+
+model Appointment {
+  id              String    @id @default(dbgenerated("object_id()")) @db.Char(24)
+  enquiryId       String    @db.Char(24)
+  studentId       String    @db.Char(24)
+  counsellorId    String    @db.Char(24)
+  startsAt        DateTime  @db.Timestamptz(3)
+  durationMinutes Int
+  mode            String    @db.VarChar(10)
+  meetingDetails  String    @default("") @db.VarChar(500)
+  agenda          String    @default("") @db.VarChar(1000)
+  status          String    @default("scheduled") @db.VarChar(30)
+  studentNote     String    @default("") @db.VarChar(500)
+  outcomeNote     String    @default("") @db.VarChar(2000)
+  reminderSentAt  DateTime? @db.Timestamptz(3)
+  createdAt       DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @db.Timestamptz(3)
+
+  enquiry    Enquiry @relation(fields: [enquiryId], references: [id], onDelete: Restrict)
+  student    User    @relation("AppointmentStudent", fields: [studentId], references: [id], onDelete: Restrict)
+  counsellor User    @relation("AppointmentCounsellor", fields: [counsellorId], references: [id], onDelete: Restrict)
+
+  @@index([counsellorId, startsAt], map: "appointment_by_counsellor")
+  @@index([studentId, startsAt(sort: Desc)], map: "appointment_by_student")
+  @@index([enquiryId], map: "appointment_by_enquiry")
+  @@index([status, startsAt], map: "appointment_by_status")
+  @@map("counselling_appointments")
+}
+
+model CallbackLead {
+  id           String    @id @default(dbgenerated("object_id()")) @db.Char(24)
+  name         String    @db.VarChar(80)
+  mobile       String    @db.VarChar(20)
+  role         String    @db.VarChar(10)
+  education    String    @db.VarChar(20)
+  interest     String    @default("") @db.VarChar(80)
+  consentAt    DateTime  @db.Timestamptz(3)
+  source       String    @default("landing") @db.VarChar(40)
+  status       String    @default("new") @db.VarChar(20)
+  assignedToId String?   @db.Char(24)
+  note         String    @default("") @db.VarChar(1000)
+  contactedAt  DateTime? @db.Timestamptz(3)
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
+
+  assignedTo User? @relation(fields: [assignedToId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt(sort: Desc)], map: "lead_by_status")
+  @@index([assignedToId, status, createdAt(sort: Desc)], map: "lead_by_assignee")
+  @@index([createdAt(sort: Desc)], map: "lead_recent")
+  @@index([mobile, createdAt(sort: Desc)], map: "lead_mobile_recent")
+  @@map("callback_leads")
+}
+
+// ---------------------------------------------------------------- scholarships
+
+model Scholarship {
+  id                              String    @id @default(dbgenerated("object_id()")) @db.Char(24)
+  name                            String    @db.VarChar(160)
+  slug                            String    @unique(map: "scholarship_slug_unique") @db.VarChar(80)
+  providerType                    String    @db.VarChar(20)
+  providerName                    String    @default("") @db.VarChar(160)
+  collegeId                       String?   @db.Char(24)
+  description                     String    @default("")
+  benefitType                     String    @db.VarChar(30)
+  benefitValue                    Float?
+  benefitMaxMinor                 Float?
+  benefitDescription              String    @default("") @db.VarChar(300)
+  eligibilityMinPercentage        Float?
+  eligibilityMaxFamilyIncomeMinor Float?
+  eligibilityCategories           String[]  @default([])
+  eligibilityGenders              String[]  @default([])
+  eligibilityNotes                String    @default("") @db.VarChar(1000)
+  documentsRequired               String[]  @default([])
+  academicYear                    String    @default("") @db.VarChar(7)
+  applicationDeadline             DateTime? @db.Timestamptz(3)
+  officialUrl                     String    @default("") @db.VarChar(500)
+  sourceRef                       String    @default("") @db.VarChar(500)
+  lastVerifiedAt                  DateTime? @db.Timestamptz(3)
+  status                          String    @default("draft") @db.VarChar(20)
+  isSample                        Boolean   @default(false)
+  createdAt                       DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt                       DateTime  @updatedAt @db.Timestamptz(3)
+
+  college            College?                 @relation(fields: [collegeId], references: [id], onDelete: SetNull)
+  eligibilityCourses ScholarshipCourse[]
+  eligibilityStates  ScholarshipState[]
+  applications       ScholarshipApplication[]
+
+  @@index([status, applicationDeadline], map: "scholarship_listing")
+  @@index([status, collegeId], map: "scholarship_by_college")
+  @@index([isSample], map: "scholarship_sample")
+  @@map("scholarships")
+}
+
+model ScholarshipCourse {
+  scholarshipId String @db.Char(24)
+  courseId      String @db.Char(24)
+  position      Int
+
+  scholarship Scholarship @relation(fields: [scholarshipId], references: [id], onDelete: Cascade)
+  course      Course      @relation(fields: [courseId], references: [id], onDelete: Restrict)
+
+  @@id([scholarshipId, courseId])
+  @@index([courseId], map: "scholarship_by_course")
+  @@map("scholarship_courses")
+}
+
+model ScholarshipState {
+  scholarshipId String @db.Char(24)
+  locationId    String @db.Char(24)
+  position      Int
+
+  scholarship Scholarship @relation(fields: [scholarshipId], references: [id], onDelete: Cascade)
+  location    Location    @relation(fields: [locationId], references: [id], onDelete: Restrict)
+
+  @@id([scholarshipId, locationId])
+  @@map("scholarship_states")
+}
+
+model ScholarshipApplication {
+  id                        String    @id @default(dbgenerated("object_id()")) @db.Char(24)
+  reference                 String    @unique(map: "scholarship_app_reference_unique") @db.VarChar(20)
+  scholarshipId             String    @db.Char(24)
+  scholarshipName           String
+  studentId                 String    @db.Char(24)
+  enquiryId                 String?   @db.Char(24)
+  // { name, email, percentage, state }
+  studentSnapshot           Json
+  declaredFamilyIncomeMinor Float?
+  declaredCategory          String?   @db.VarChar(10)
+  declaredGender            String?   @db.VarChar(10)
+  declaredCourseId          String?   @db.Char(24)
+  statement                 String    @default("") @db.VarChar(2000)
+  // { result, reasons: [{ rule, ok, message }] }
+  preliminary               Json
+  status                    String    @default("submitted") @db.VarChar(30)
+  decisionAwardMinor        Float?
+  decisionNote              String    @default("") @db.VarChar(1000)
+  decisionById              String?   @db.Char(24)
+  decisionAt                DateTime? @db.Timestamptz(3)
+  internalNote              String    @default("") @db.VarChar(2000)
+  // [{ from, to, by, byName, note, at }]
+  history                   Json      @default("[]")
+  createdAt                 DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt                 DateTime  @updatedAt @db.Timestamptz(3)
+
+  scholarship    Scholarship @relation(fields: [scholarshipId], references: [id], onDelete: Restrict)
+  student        User        @relation("ScholarshipApplicant", fields: [studentId], references: [id], onDelete: Restrict)
+  enquiry        Enquiry?    @relation(fields: [enquiryId], references: [id], onDelete: SetNull)
+  declaredCourse Course?     @relation(fields: [declaredCourseId], references: [id], onDelete: SetNull)
+  decisionBy     User?       @relation("ScholarshipDecider", fields: [decisionById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt(sort: Desc)], map: "scholarship_app_by_status")
+  @@index([scholarshipId, status], map: "scholarship_app_by_scholarship")
+  @@map("scholarship_applications")
+}
+
+// ---------------------------------------------------------------- files, feedback, privacy
+
+model StoredFile {
+  id           String   @id @default(dbgenerated("object_id()")) @db.Char(24)
+  ownerId      String   @db.Char(24)
+  kind         String   @db.VarChar(20)
+  enquiryId    String?  @db.Char(24)
+  documentId   String?  @db.Char(24)
+  key          String   @unique(map: "file_key_unique") @db.VarChar(80)
+  originalName String   @default("") @db.VarChar(120)
+  mime         String   @db.VarChar(40)
+  size         Int
+  sha256       String   @db.Char(64)
+  uploadedById String   @db.Char(24)
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  owner             User                  @relation("FileOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  uploadedBy        User                  @relation("FileUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
+  enquiry           Enquiry?              @relation(fields: [enquiryId], references: [id], onDelete: SetNull)
+  userPhotos        User[]                @relation("UserPhoto")
+  collegeLogos      College[]             @relation("CollegeLogo")
+  collegeBrochures  College[]             @relation("CollegeBrochure")
+  collegeImages     CollegeImage[]        @relation("CollegeImageFile")
+  offeringImages    CollegeCourse[]       @relation("OfferingImage")
+  offeringBrochures CollegeCourse[]       @relation("OfferingBrochure")
+  documentLinks     EnquiryDocumentFile[]
+
+  @@index([ownerId, kind], map: "file_by_owner")
+  @@index([enquiryId], map: "file_by_enquiry")
+  @@map("stored_files")
+}
+
+model Feedback {
+  id                      String    @id @default(dbgenerated("object_id()")) @db.Char(24)
+  studentId               String    @db.Char(24)
+  enquiryId               String?   @db.Char(24)
+  rating                  Int
+  category                String    @db.VarChar(30)
+  message                 String    @db.VarChar(2000)
+  status                  String    @default("open") @db.VarChar(20)
+  // [{ by, role, name, body, at }]
+  thread                  Json      @default("[]")
+  publishConsent          Boolean   @default(false)
+  testimonialStatus       String    @default("none") @db.VarChar(10)
+  testimonialDisplayName  String    @default("") @db.VarChar(120)
+  testimonialReviewedById String?   @db.Char(24)
+  testimonialReviewedAt   DateTime? @db.Timestamptz(3)
+  createdAt               DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt               DateTime  @updatedAt @db.Timestamptz(3)
+
+  student               User     @relation("FeedbackStudent", fields: [studentId], references: [id], onDelete: Restrict)
+  enquiry               Enquiry? @relation(fields: [enquiryId], references: [id], onDelete: SetNull)
+  testimonialReviewedBy User?    @relation("TestimonialReviewer", fields: [testimonialReviewedById], references: [id], onDelete: SetNull)
+
+  @@index([studentId, createdAt(sort: Desc)], map: "feedback_by_student")
+  @@index([status, createdAt(sort: Desc)], map: "feedback_by_status")
+  @@index([testimonialStatus, publishConsent, updatedAt(sort: Desc)], map: "feedback_testimonials")
+  @@map("feedback")
+}
+
+model DataRequest {
+  id             String    @id @default(dbgenerated("object_id()")) @db.Char(24)
+  reference      String    @unique(map: "data_request_reference_unique") @db.VarChar(20)
+  studentId      String    @db.Char(24)
+  type           String    @db.VarChar(20)
+  details        String    @default("") @db.VarChar(2000)
+  status         String    @default("pending") @db.VarChar(20)
+  resolutionNote String    @default("") @db.VarChar(1000)
+  handledById    String?   @db.Char(24)
+  handledAt      DateTime? @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(3)
+
+  student   User  @relation("DataRequestStudent", fields: [studentId], references: [id], onDelete: Restrict)
+  handledBy User? @relation("DataRequestHandler", fields: [handledById], references: [id], onDelete: SetNull)
+
+  @@index([studentId, createdAt(sort: Desc)], map: "data_request_by_student")
+  @@index([status, createdAt], map: "data_request_queue")
+  @@map("data_requests")
+}
+
+// ---------------------------------------------------------------- site content, payments, email
+
+model SiteSettings {
+  id            String   @id @default("site") @db.VarChar(20)
+  // { name, supportEmail, supportPhone, whatsapp, address, officeHours, instagram, facebook, contactPerson, mapsUrl, linkedin, youtube, x }
+  organisation  Json     @default("{}")
+  crmAutoAssign Boolean  @default(false)
+  updatedById   String?  @db.Char(24)
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(3)
+
+  updatedBy User? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@map("site_settings")
+}
+
+model EmailTemplateOverride {
+  id          String   @id @default(dbgenerated("object_id()")) @db.Char(24)
+  template    String   @unique(map: "template_override_unique") @db.VarChar(60)
+  subject     String   @default("") @db.VarChar(160)
+  intro       String   @default("") @db.VarChar(1000)
+  updatedById String?  @db.Char(24)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  updatedBy User? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@map("email_template_overrides")
+}
+
+model ContentPage {
+  id          String   @id @default(dbgenerated("object_id()")) @db.Char(24)
+  slug        String   @unique(map: "content_page_slug_unique") @db.VarChar(40)
+  title       String   @db.VarChar(120)
+  intro       String   @default("") @db.VarChar(600)
+  body        String   @default("") @db.VarChar(30000)
+  // [{ question, answer }]
+  faqs        Json     @default("[]")
+  status      String   @default("published") @db.VarChar(20)
+  updatedById String?  @db.Char(24)
+  // Up to 20 earlier versions: [{ title, intro, body, faqs, savedAt, savedBy }]
+  revisions   Json     @default("[]")
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  updatedBy User? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@map("content_pages")
+}
+
+model Announcement {
+  id           String    @id @default(dbgenerated("object_id()")) @db.Char(24)
+  title        String    @db.VarChar(120)
+  body         String    @db.VarChar(2000)
+  audience     String    @db.VarChar(30)
+  sendEmail    Boolean   @default(false)
+  startsAt     DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt    DateTime? @db.Timestamptz(3)
+  status       String    @default("active") @db.VarChar(20)
+  emailedCount Int       @default(0)
+  createdById  String    @db.Char(24)
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
+
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([status, audience, startsAt(sort: Desc)], map: "announcement_active")
+  @@map("announcements")
+}
+
+model Payment {
+  id                String    @id @default(dbgenerated("object_id()")) @db.Char(24)
+  reference         String    @unique(map: "payment_reference_unique") @db.VarChar(20)
+  studentId         String    @db.Char(24)
+  enquiryId         String?   @db.Char(24)
+  purpose           String    @default("consultancy_service_charge") @db.VarChar(40)
+  description       String    @default("") @db.VarChar(200)
+  amountMinor       Float
+  currency          String    @default("INR") @db.VarChar(3)
+  status            String    @default("requested") @db.VarChar(20)
+  razorpayOrderId   String?   @db.VarChar(60)
+  razorpayPaymentId String?   @db.VarChar(60)
+  receiptNumber     String?   @db.VarChar(20)
+  paidAt            DateTime? @db.Timestamptz(3)
+  failureReason     String    @default("") @db.VarChar(300)
+  requestedById     String    @db.Char(24)
+  createdAt         DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @db.Timestamptz(3)
+
+  student     User     @relation("PaymentStudent", fields: [studentId], references: [id], onDelete: Restrict)
+  enquiry     Enquiry? @relation(fields: [enquiryId], references: [id], onDelete: SetNull)
+  requestedBy User     @relation("PaymentRequester", fields: [requestedById], references: [id], onDelete: Restrict)
+
+  @@index([studentId, createdAt(sort: Desc)], map: "payment_by_student")
+  @@index([status, createdAt(sort: Desc)], map: "payment_by_status")
+  @@map("payments")
+}
+
+// The email outbox and delivery log. Links with tokens are only in secretParams (encrypted, removed once sent).
+model EmailDelivery {
+  id                String    @id @default(dbgenerated("object_id()")) @db.Char(24)
+  to                String    @db.VarChar(254)
+  template          String    @db.VarChar(60)
+  subject           String    @db.VarChar(200)
+  params            Json      @default("{}")
+  secretParams      String?
+  status            String    @default("queued") @db.VarChar(30)
+  attempts          Int       @default(0)
+  nextAttemptAt     DateTime  @default(now()) @db.Timestamptz(3)
+  lockedUntil       DateTime? @db.Timestamptz(3)
+  lastError         String    @default("") @db.VarChar(300)
+  providerMessageId String?   @db.VarChar(200)
+  sentAt            DateTime? @db.Timestamptz(3)
+  dedupeKey         String    @unique(map: "email_dedupe_unique") @db.VarChar(160)
+  relatedType       String?   @db.VarChar(40)
+  relatedId         String?   @db.VarChar(60)
+  createdAt         DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @db.Timestamptz(3)
+
+  @@index([status, nextAttemptAt], map: "email_due")
+  @@index([createdAt(sort: Desc)], map: "email_recent")
+  @@index([to], map: "email_by_recipient")
+  @@map("email_delivery_logs")
+}
+
+// ---------------------------------------------------------------- college directory imports
+
+model CollegeImportJob {
+  id             String    @id @default(dbgenerated("object_id()")) @db.Char(24)
+  sourceName     String    @db.VarChar(120)
+  sourceUrl      String    @default("") @db.VarChar(500)
+  fileName       String    @db.VarChar(200)
+  fileKey        String    @db.VarChar(60)
+  fileSha256     String    @db.Char(64)
+  sourceDataDate DateTime? @db.Timestamptz(3)
+  fullSnapshot   Boolean   @default(true)
+  status         String    @default("queued") @db.VarChar(30)
+  lock           String?   @db.VarChar(80)
+  startedAt      DateTime? @db.Timestamptz(3)
+  finishedAt     DateTime? @db.Timestamptz(3)
+  attempts       Int       @default(0)
+  checkpoint     Int       @default(0)
+  totalRows      Int       @default(0)
+  // { processed, created, updated, unchanged, skipped, rejected, duplicates, conflicts }
+  counts         Json      @default("{}")
+  // up to 200 × { row, code, message }
+  rowErrors      Json      @default("[]")
+  failure        String    @default("") @db.VarChar(500)
+  startedById    String    @db.Char(24)
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(3)
+
+  startedBy   User                  @relation(fields: [startedById], references: [id], onDelete: Restrict)
+  colleges    College[]
+  reviewItems DirectoryReviewItem[]
+
+  @@index([status, createdAt(sort: Desc)], map: "import_job_queue")
+  @@map("college_import_jobs")
+}
+
+model DirectoryReviewItem {
+  id             String    @id @default(dbgenerated("object_id()")) @db.Char(24)
+  kind           String    @db.VarChar(30)
+  collegeId      String    @db.Char(24)
+  otherCollegeId String?   @db.Char(24)
+  field          String    @default("") @db.VarChar(60)
+  currentValue   Json?
+  incomingValue  Json?
+  reason         String    @default("") @db.VarChar(300)
+  jobId          String?   @db.Char(24)
+  status         String    @default("open") @db.VarChar(20)
+  resolution     String    @default("") @db.VarChar(60)
+  note           String    @default("") @db.VarChar(500)
+  resolvedById   String?   @db.Char(24)
+  resolvedAt     DateTime? @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(3)
+
+  college      College           @relation("ReviewCollege", fields: [collegeId], references: [id], onDelete: Cascade)
+  otherCollege College?          @relation("ReviewOtherCollege", fields: [otherCollegeId], references: [id], onDelete: Cascade)
+  job          CollegeImportJob? @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  resolvedBy   User?             @relation(fields: [resolvedById], references: [id], onDelete: SetNull)
+
+  @@index([status, kind, createdAt(sort: Desc)], map: "review_queue")
+  @@map("directory_review_items")
+}

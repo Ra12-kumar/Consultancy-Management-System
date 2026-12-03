@@ -1,4 +1,5 @@
 import mongoose, { type InferSchemaType } from 'mongoose';
+import { env } from '../config/env.js';
 
 // Counsellors work only on the enquiries assigned to them (no admin permissions).
 export const ROLES = ['student', 'admin', 'counsellor'] as const;
@@ -40,6 +41,9 @@ const userSchema = new mongoose.Schema(
     emailVerifiedAt: { type: Date, default: null },
     status: { type: String, enum: ['active', 'disabled'], default: 'active', required: true },
     passwordChangedAt: { type: Date, default: null },
+    // When the person accepted the terms and privacy policy at sign-up, and which version.
+    termsAcceptedAt: { type: Date, default: null },
+    termsVersion: { type: String, maxlength: 20, default: null },
     failedLogins: { type: Number, default: 0, select: false },
     lockedUntil: { type: Date, default: null, select: false },
     lastLoginAt: { type: Date, default: null },
@@ -79,6 +83,7 @@ export function toPublicUser(u: { _id: unknown; name: string; email: string; mob
     lastLoginAt: u.lastLoginAt ?? null,
     // Served only to the owner and permitted admins (see files.service).
     mfaEnabled: u.role === 'admin' ? Boolean(u.mfa?.enabled) : false,
+    ...(env.ADMIN_MFA_REQUIRED && u.role === 'admin' && !u.mfa?.enabled && { mfaSetupRequired: true }),
     photoUrl: u.photoFile ? `/api/files/${String(u.photoFile)}` : null,
   };
 }

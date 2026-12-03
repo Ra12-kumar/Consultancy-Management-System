@@ -22,6 +22,15 @@ let lastDigestCheck = 0;
 
 const sanitize = (msg: string) => msg.replace(/xsmtpsib-[A-Za-z0-9-]+|xkeysib-[A-Za-z0-9-]+/g, '[key]').slice(0, 300);
 
+// A message in one of these states is never sent again, so its encrypted link or code is deleted.
+const FINISHED = ['sent', 'failed', 'not_sent_unconfigured'] as const;
+
+// Deletes the encrypted values still stored on finished messages (those recorded before they were deleted at once).
+export async function purgeFinishedSecrets() {
+  const r = await EmailDeliveryModel.updateMany({ status: { $in: FINISHED }, secretParams: { $ne: null } }, { $set: { secretParams: null } });
+  return r.modifiedCount;
+}
+
 // Sends every due message once. Returns how many were processed (for tests).
 export async function processEmailQueue(now = new Date()) {
   let processed = 0;
@@ -42,13 +51,13 @@ export async function processEmailQueue(now = new Date()) {
 
     if (!transport) {
       // Email not configured: recorded honestly as not sent. Development prints the action link for testing.
-      await EmailDeliveryModel.updateOne({ _id: msg._id }, { $set: { status: 'not_sent_unconfigured', lockedUntil: null, lastError: `Email not configured (missing ${env.smtpMissing.join(', ')})` } });
+      await EmailDeliveryModel.updateOne({ _id: msg._id }, { $set: { status: 'not_sent_unconfigured', secretParams: null, lockedUntil: null, lastError: `Email not configured (missing ${env.smtpMissing.join(', ')})` } });
       if (!env.isProduction) logger.warn({ to: msg.to, template: msg.template, link: secrets.link ?? null }, 'Email NOT sent (SMTP not configured); link shown here for local testing');
       continue;
     }
     try {
       const { messageId, response } = await transport.send({ to: msg.to, subject: rendered.subject, html: rendered.html, text: rendered.text });
-      await EmailDeliveryModel.updateOne({ _id: msg._id }, { $set: { status: 'sent', sentAt: new Date(), providerMessageId: messageId, lockedUntil: null, lastError: '' } });
+      await EmailDeliveryModel.updateOne({ _id: msg._id }, { $set: { status: 'sent', secretParams: null, sentAt: new Date(), providerMessageId: messageId, lockedUntil: null, lastError: '' } });
       // "sent" means the provider accepted it; Brevo's own logs show whether the mailbox received it.
       logger.info({ template: msg.template, messageId, providerResponse: response ?? null }, 'Email accepted by provider');
     } catch (err) {
@@ -60,7 +69,7 @@ export async function processEmailQueue(now = new Date()) {
       const delay = RETRY_DELAYS_MS[Math.min(attempts - 1, RETRY_DELAYS_MS.length - 1)]!;
       await EmailDeliveryModel.updateOne(
         { _id: msg._id },
-        { $set: { status: failed ? 'failed' : 'retrying', lockedUntil: null, lastError: sanitize(`${e.responseCode ?? ''} ${e.message ?? 'Send failed'}`.trim()), nextAttemptAt: new Date(now.getTime() + delay) } },
+        { $set: { status: failed ? 'failed' : 'retrying', ...(failed && { secretParams: null }), lockedUntil: null, lastError: sanitize(`${e.responseCode ?? ''} ${e.message ?? 'Send failed'}`.trim()), nextAttemptAt: new Date(now.getTime() + delay) } },
       );
       logger.warn({ template: msg.template, attempts, failed, providerStatus: e.responseCode ?? null, reason: sanitize(e.message ?? '') }, 'Email send failed');
     }

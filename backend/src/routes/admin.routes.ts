@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import * as c from '../controllers/admin.controller.js';
-import { authenticate, requirePermission, requireRole } from '../middleware/auth.js';
+import { authenticate, requireAdminMfa, requirePermission, requireRole } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { EMAIL_STATUSES } from '../models/EmailDelivery.js';
 import { ENQUIRY_STATUSES } from '../models/Enquiry.js';
@@ -23,7 +23,7 @@ import { adminSupportRouter } from './support.routes.js';
 
 // /api/admin — admins only; each route also needs its specific permission.
 export const adminRouter = Router();
-adminRouter.use(authenticate, requireRole('admin'));
+adminRouter.use(authenticate, requireRole('admin'), requireAdminMfa);
 // Any successful admin change clears the public cache (catalogue, site content, scholarships) before answering.
 adminRouter.use(invalidateOnWrite());
 

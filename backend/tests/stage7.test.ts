@@ -174,6 +174,26 @@ describe('payments (consultancy service charge via Razorpay)', () => {
     expect((await w.student.c.get(`/api/enquiries/${(await w.student.c.get('/api/enquiries')).body.data[0].reference}`)).body.data.timeline.some((t: { body: string }) => t.body.startsWith('Payment received'))).toBe(true);
   });
 
+  it('money received for a cancelled request is recorded and the payments admins are told, once', async () => {
+    const w = await enquiryWorld();
+    const { id } = await submitEnquiry(w);
+    stub();
+    const created = (await w.admin.c.post(`/api/admin/enquiries/${id}/payments`, { amountMinor: 500_000 })).body.data;
+    const orderId = (await w.student.c.post(`/api/payments/${created.reference}/order`)).body.data.orderId;
+    expect((await w.admin.c.post(`/api/admin/payments/${created.id}/cancel`)).status).toBe(200);
+    const body = JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: { id: 'pay_late', order_id: orderId } } } });
+    const send = () => request(app).post('/api/payments/webhook').set('Content-Type', 'application/json').set('x-razorpay-signature', sign(HOOK, body)).send(body);
+    expect((await send()).status).toBe(200);
+    expect((await send()).status).toBe(200);
+    const checkout = await w.student.c.post(`/api/payments/${created.reference}/verify`, { razorpay_order_id: orderId, razorpay_payment_id: 'pay_late', razorpay_signature: sign(KEY, `${orderId}|pay_late`) });
+    expect(checkout.status).toBe(409);
+    expect(checkout.body.error.code).toBe('PAYMENT_CANCELLED');
+    expect(await PaymentModel.findOne({ reference: created.reference }).lean()).toMatchObject({ status: 'cancelled', razorpayPaymentId: 'pay_late', failureReason: expect.stringMatching(/refund/i) });
+    expect(await AuditLogModel.countDocuments({ action: 'payment.received_after_cancel' })).toBe(1);
+    await processEmailQueue();
+    expect(outbox.filter((m) => m.to === w.admin.email && m.subject.includes(created.reference) && m.subject.includes('cancelled'))).toHaveLength(1);
+  });
+
   it('webhooks are verified on the raw body and are idempotent', async () => {
     const w = await enquiryWorld();
     const { id } = await submitEnquiry(w);
@@ -191,7 +211,7 @@ describe('payments (consultancy service charge via Razorpay)', () => {
     expect(p).toMatchObject({ status: 'paid', razorpayPaymentId: 'pay_hook' });
     expect(await AuditLogModel.countDocuments({ action: 'payment.paid' })).toBe(1);
     // A cookie-less webhook is not blocked by the CSRF guard, but browser writes still are.
-    expect((await request(app).post(`/api/payments/${ref}/order`).set('Origin', 'https://evil.example')).status).toBe(401);
+    expect((await request(app).post(`/api/payments/${ref}/order`).set('Origin', 'https://evil.example')).status).toBe(403);
     expect(ORIGIN).toBe('http://localhost:3000');
   });
 });

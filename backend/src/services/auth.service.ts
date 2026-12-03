@@ -12,7 +12,7 @@ import { enqueueEmail } from './email.service.js';
 import { recordFailedAttempt } from './lockout.service.js';
 import { createSession, endAllSessions } from './session.service.js';
 import { consumeOtp, issueOtp } from './otp.service.js';
-import { consumeToken, issueToken } from './token.service.js';
+import { cancelTokens, consumeToken, issueToken, peekToken } from './token.service.js';
 import { checkInviteCode, redeemInviteCode, releaseInviteCode } from './inviteCode.service.js';
 
 const link = (path: string, token?: string) => `${env.FRONTEND_URL.replace(/\/+$/, '')}${path}${token ? `?token=${encodeURIComponent(token)}` : ''}`;
@@ -30,7 +30,11 @@ export async function sendVerification(user: { _id: unknown; name: string; email
 }
 
 type Qualification = (typeof QUALIFICATIONS)[number];
-type Registration = { name: string; email: string; mobile: string; password: string; qualification?: Qualification; preferredCourse?: string; preferredLocation?: string; accountType?: 'student' | 'counsellor' | 'admin'; inviteCode?: string };
+type Registration = { name: string; email: string; mobile: string; password: string; qualification?: Qualification; preferredCourse?: string; preferredLocation?: string; accountType?: 'student' | 'counsellor' | 'admin'; inviteCode?: string; acceptTerms?: true };
+
+// Change this when the terms or privacy policy change in a way people must accept again.
+export const TERMS_VERSION = '2026-12';
+const consent = (input: Registration) => (input.acceptTerms ? { termsAcceptedAt: new Date(), termsVersion: TERMS_VERSION } : {});
 
 // Public registration ALWAYS creates a student. An email that already has an account is refused with a clear
 // message (and no email is sent), so the person can sign in instead.
@@ -45,7 +49,7 @@ export async function register(input: Registration, req: Request) {
   }
   let user;
   try {
-    user = await UserModel.create({ name: input.name, email: input.email, mobile: input.mobile, passwordHash: await hashPassword(input.password), role: 'student' });
+    user = await UserModel.create({ name: input.name, email: input.email, mobile: input.mobile, passwordHash: await hashPassword(input.password), role: 'student', ...consent(input) });
   } catch (err) {
     if ((err as { code?: number }).code === 11000) throw emailTaken(); // registered a moment ago by a parallel request
     throw err;
@@ -79,7 +83,7 @@ async function registerStaff(input: Registration & { accountType: 'counsellor' |
   await redeemInviteCode(invite._id, id);
   let user;
   try {
-    user = await UserModel.create({ _id: id, name: input.name, email: input.email, mobile: input.mobile, passwordHash: await hashPassword(input.password), role: invite.role, permissions: invite.role === 'admin' ? invite.permissions : [] });
+    user = await UserModel.create({ _id: id, name: input.name, email: input.email, mobile: input.mobile, passwordHash: await hashPassword(input.password), role: invite.role, permissions: invite.role === 'admin' ? invite.permissions : [], ...consent(input) });
   } catch (err) {
     await releaseInviteCode(invite._id, id);
     if ((err as { code?: number }).code === 11000) throw emailTaken();
@@ -153,8 +157,19 @@ export async function forgotPassword(email: string) {
   await enqueueEmail({ to: user.email, template: 'reset_password', params: { name: user.name }, secretParams: { link: link('/reset-password', token) }, dedupeKey: `reset:${id}` });
 }
 
+// The same rule as at registration.
+function refuseEmailAsPassword(password: string, email: string, field: 'password' | 'newPassword') {
+  if (password.toLowerCase() !== email) return;
+  const message = 'Your password must not be your email address';
+  throw new ApiError(422, 'VALIDATION_ERROR', message, [{ field, message }]);
+}
+
 // Reset (forgotten password) and set (admin invitation) both end every session and confirm by email.
 async function applyNewPassword(token: string, type: 'reset_password' | 'set_password', password: string, req: Request) {
+  // Checked before the link is used up, so the person can try another password with it.
+  const holder = await peekToken(token, type);
+  const account = holder && (await UserModel.findById(holder).select('email').lean());
+  if (account) refuseEmailAsPassword(password, account.email, 'password');
   const userId = await consumeToken(token, type);
   if (!userId) throw new ApiError(400, 'INVALID_TOKEN', 'This link is invalid or has expired. Please request a new one.');
   const user = await UserModel.findOneAndUpdate(
@@ -165,6 +180,8 @@ async function applyNewPassword(token: string, type: 'reset_password' | 'set_pas
     { new: true },
   ).lean();
   if (!user) throw new ApiError(400, 'INVALID_TOKEN', 'This link is invalid or has expired. Please request a new one.');
+  // Any other password link still unused (e.g. the original invitation) stops working.
+  await cancelTokens(String(user._id), ['reset_password', 'set_password']);
   await endAllSessions(String(user._id));
   await enqueueEmail({ to: user.email, template: 'password_changed', params: { name: user.name }, dedupeKey: `pwchanged:${String(user._id)}:${Date.now()}` });
   await audit({ user: String(user._id), role: user.role, label: user.email }, type === 'set_password' ? 'auth.password_set' : 'auth.password_reset', { type: 'user', id: String(user._id) }, req);
@@ -176,7 +193,10 @@ export const setPassword = (token: string, password: string, req: Request) => ap
 export async function changePassword(userId: string, { currentPassword, newPassword }: { currentPassword: string; newPassword: string }, req: Request, res: Response) {
   const user = await UserModel.findById(userId).select('+passwordHash').lean();
   if (!user || !(await verifyPassword(user.passwordHash, currentPassword))) throw new ApiError(422, 'WRONG_PASSWORD', 'Your current password is not correct', [{ field: 'currentPassword', message: 'Your current password is not correct' }]);
+  refuseEmailAsPassword(newPassword, user.email, 'newPassword');
   await UserModel.updateOne({ _id: user._id }, { $set: { passwordHash: await hashPassword(newPassword), passwordChangedAt: new Date() } });
+  // A reset or set-password link sent earlier must not be able to replace the new password.
+  await cancelTokens(String(user._id), ['reset_password', 'set_password']);
   // Every other device is signed out; this one gets a fresh session.
   await endAllSessions(String(user._id));
   await createSession(res, req, String(user._id));

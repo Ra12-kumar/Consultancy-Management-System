@@ -48,7 +48,7 @@ export const EmailTemplateOverrideModel = mongoose.model('EmailTemplateOverride'
 
 // ---- Editable content pages ----
 
-export const PAGE_SLUGS = ['about', 'faq', 'privacy', 'terms', 'admission-process', 'contact'] as const;
+export const PAGE_SLUGS = ['about', 'faq', 'privacy', 'terms', 'cookies', 'admission-process', 'contact'] as const;
 
 const pageBody = {
   title: { type: String, required: true, trim: true, maxlength: 120 },

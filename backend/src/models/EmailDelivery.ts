@@ -5,7 +5,8 @@ export type EmailStatus = (typeof EMAIL_STATUSES)[number];
 
 // The email outbox and delivery log in one: every notification is stored here first, then sent by the worker
 // (services/emailWorker.ts) with retries. Message bodies are rendered at send time from the template name and
-// params; links containing tokens are kept only in `secretParams`, encrypted.
+// params; links containing tokens are kept only in `secretParams`, encrypted,
+// and deleted once the message is sent or will not be tried again.
 const emailDeliverySchema = new mongoose.Schema(
   {
     to: { type: String, required: true, lowercase: true, trim: true, maxlength: 254 },

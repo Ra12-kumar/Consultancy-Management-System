@@ -48,6 +48,7 @@ export async function enable(req: Request, code: string) {
 }
 
 export async function disable(req: Request, input: { password: string; code: string }) {
+  if (env.ADMIN_MFA_REQUIRED) throw new ApiError(409, 'MFA_REQUIRED', 'Two-step sign-in is required for administrators and cannot be turned off.');
   const user = await UserModel.findById(req.user!.id).select('+passwordHash +mfa.secret +mfa.lastStep +mfa.recoveryHashes').lean();
   if (!user?.mfa?.enabled) throw new ApiError(409, 'MFA_DISABLED', 'Two-step sign-in is not on');
   if (!(await verifyPassword(user.passwordHash, input.password))) throw new ApiError(422, 'WRONG_PASSWORD', 'Your password is not correct', [{ field: 'password', message: 'Incorrect password' }]);

@@ -1,4 +1,3 @@
-import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Request, Response } from 'express';
@@ -8,7 +7,7 @@ import { CollegeModel, MAX_COLLEGE_IMAGES } from '../models/College.js';
 import { StoredFileModel } from '../models/Support.js';
 import { ApiError } from '../utils/ApiError.js';
 import { actorFrom, audit } from './audit.service.js';
-import { PHOTO_TYPES, deleteStoredFiles, saveUpload } from './files.service.js';
+import { PHOTO_TYPES, deleteStoredFiles, saveUpload, sendFile } from './files.service.js';
 
 // College photo galleries. Admins upload JPEG/PNG/WebP files (checked by content, stored under random names);
 // they are public pictures, served read-only by /api/colleges/images/:fileId.
@@ -133,7 +132,7 @@ export async function streamCollegeImage(res: Response, fileId: string) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
   res.setHeader('Content-Disposition', 'inline');
-  await new Promise<void>((resolve, reject) => createReadStream(full).on('error', reject).on('end', resolve).pipe(res));
+  await sendFile(full, res);
 }
 
 // ---- Featured colleges and their order ----

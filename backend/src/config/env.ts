@@ -8,6 +8,8 @@ import { z } from 'zod';
 // process stops before anything starts, printing variable names and rules only, never values.
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+// The project folder (where .env and storage/ live), for the database scripts.
+export const PROJECT_ROOT = projectRoot;
 dotenv.config({ path: path.join(projectRoot, '.env'), quiet: true });
 
 const emptyToUndefined = (v: unknown) => (v === '' ? undefined : v);
@@ -39,6 +41,11 @@ const schema = z
     API_RATE_LIMIT: z.coerce.number().int().positive().default(300),
     LOGIN_RATE_LIMIT: z.coerce.number().int().positive().default(10),
     AUTH_RATE_LIMIT: z.coerce.number().int().positive().default(5),
+    // Per signed-in student: messages, enquiries, feedback and requests per hour; file uploads per 15 minutes.
+    SUBMIT_RATE_LIMIT: z.coerce.number().int().positive().default(60),
+    UPLOAD_RATE_LIMIT: z.coerce.number().int().positive().default(30),
+    // true: administrators must turn on two-step sign-in before they can use any admin function.
+    ADMIN_MFA_REQUIRED: bool,
     SMTP_HOST: optionalString,
     SMTP_PORT: z.preprocess(emptyToUndefined, z.coerce.number().int().positive().optional()),
     SMTP_SECURE: bool,

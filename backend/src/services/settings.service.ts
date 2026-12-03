@@ -103,7 +103,7 @@ export async function publicPage(slug: Slug) {
 
 export async function adminPages() {
   const pages = new Map(((await ContentPageModel.find().lean()) as Lean[]).map((p) => [p.slug, p]));
-  return (['about', 'faq', 'privacy', 'terms', 'admission-process', 'contact'] as Slug[]).map((slug) => (pages.has(slug) ? toPage(pages.get(slug)!, true) : { slug, title: '', intro: '', body: '', faqs: [], updatedAt: null, status: 'default', revisions: [] }));
+  return (['about', 'faq', 'privacy', 'terms', 'cookies', 'admission-process', 'contact'] as Slug[]).map((slug) => (pages.has(slug) ? toPage(pages.get(slug)!, true) : { slug, title: '', intro: '', body: '', faqs: [], updatedAt: null, status: 'default', revisions: [] }));
 }
 
 // Saves a page; the previous version goes to the (bounded) revision list.

@@ -5,6 +5,7 @@ import SiteFooter from "@/components/SiteFooter";
 import SiteHeader from "@/components/SiteHeader";
 import { AuthProvider } from "@/features/auth/AuthProvider";
 import { SiteBanners } from "@/features/content/ContentPage";
+import CookieNotice from "@/features/content/CookieNotice";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -37,6 +38,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <SiteBanners />
           {children}
           <SiteFooter />
+          <CookieNotice />
         </AuthProvider>
       </body>
     </html>

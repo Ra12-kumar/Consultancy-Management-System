@@ -131,10 +131,30 @@ export async function createOrder(req: Request, reference: string) {
   return { keyId: paymentsStatus().keyId, orderId, amount: p.amountMinor, currency: 'INR', name: env.APP_NAME, description: p.description || 'Consultancy service charge', reference: p.reference, prefill: { name: u?.name ?? '', email: u?.email ?? '', contact: u?.mobile ?? '' } };
 }
 
+// Money arrived for a request an admin had cancelled. It is not marked paid; it is recorded (once) and the
+// payments admins are asked to refund it or contact the student.
+async function flagPaidAfterCancel(p: Lean, paymentId: string, via: string, req?: Request) {
+  const first = await PaymentModel.updateOne(
+    { _id: p._id, status: 'cancelled', razorpayPaymentId: null },
+    { $set: { razorpayPaymentId: paymentId, failureReason: 'Money received after this request was cancelled: refund it in Razorpay or contact the student.' } },
+  );
+  if (!first.modifiedCount) return;
+  logger.error({ reference: p.reference, razorpayPaymentId: paymentId }, 'Payment received for a cancelled request');
+  await audit(req ? actorFrom(req) : { user: null, role: 'system', label: `Razorpay ${via}` }, 'payment.received_after_cancel', { type: 'payment', id: String(p._id) }, req, { via, amountMinor: p.amountMinor, razorpayPaymentId: paymentId });
+  const admins = await UserModel.find({ role: 'admin', status: 'active', permissions: 'payments.manage' }).select('email').lean();
+  for (const to of new Set([...admins.map((a) => a.email), ...env.ADMIN_NOTIFY_EMAILS])) {
+    await safeEmail({ to, template: 'payment_after_cancel', params: { reference: p.reference, amount: inr(p.amountMinor), paymentId, link: frontendLink('/admin/payments') }, dedupeKey: `pay-after-cancel:${String(p._id)}:${to}` });
+  }
+}
+
 async function markPaid(p: Lean, paymentId: string, via: string, req?: Request) {
   const receiptNumber = await nextReference('RCP');
   const updated = (await PaymentModel.findOneAndUpdate({ _id: p._id, status: { $in: ['requested', 'pending', 'failed'] } }, { $set: { status: 'paid', razorpayPaymentId: paymentId, receiptNumber, paidAt: new Date() } }, { new: true }).lean()) as Lean | null;
-  if (!updated) return (await PaymentModel.findById(p._id).lean()) as Lean; // already paid (idempotent)
+  if (!updated) {
+    const current = (await PaymentModel.findById(p._id).lean()) as Lean;
+    if (current.status === 'cancelled') await flagPaidAfterCancel(current, paymentId, via, req);
+    return current; // otherwise already paid (idempotent)
+  }
   const u = await UserModel.findById(p.student).select('name email').lean();
   if (p.enquiry) await addEvent(p.enquiry, { type: 'message', visibility: 'student', actor: req ? eventActor(req) : { user: null, role: 'system', name: 'Payments' }, body: `Payment received: ${inr(p.amountMinor)} (receipt ${receiptNumber}).` });
   await audit(req ? actorFrom(req) : { user: null, role: 'system', label: `Razorpay ${via}` }, 'payment.paid', { type: 'payment', id: String(p._id) }, req, { via, amountMinor: p.amountMinor, razorpayPaymentId: paymentId });
@@ -150,7 +170,9 @@ export async function verifyCheckout(req: Request, reference: string, input: { r
     await audit(actorFrom(req), 'payment.signature_rejected', { type: 'payment', id: String(p._id) }, req);
     throw new ApiError(422, 'PAYMENT_SIGNATURE_INVALID', 'We could not confirm this payment. If money was taken, it will be confirmed automatically or refunded.');
   }
-  return toPayment(await markPaid(p, input.razorpay_payment_id, 'checkout', req));
+  const result = await markPaid(p, input.razorpay_payment_id, 'checkout', req);
+  if (result.status === 'cancelled') throw new ApiError(409, 'PAYMENT_CANCELLED', 'This payment request was cancelled, but your payment came through. Our team has been told and will contact you about a refund. Please do not pay again.');
+  return toPayment(result);
 }
 
 // Razorpay webhook (payment.captured / order.paid / payment.failed), verified with the webhook secret on the raw body.

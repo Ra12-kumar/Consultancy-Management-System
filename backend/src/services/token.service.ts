@@ -10,10 +10,15 @@ const LIFETIME_MS: Record<TokenType, number> = {
   mfa_challenge: 5 * 60_000,
 };
 
+// Cancels this user's unused tokens of the given types, so links already sent stop working.
+export async function cancelTokens(userId: string, types: TokenType[]) {
+  await AuthTokenModel.updateMany({ user: userId, type: { $in: types }, usedAt: null }, { $set: { usedAt: new Date() } });
+}
+
 // Issues a new single-use token and cancels any earlier unused one of the same type for this user.
 export async function issueToken(userId: string, type: TokenType) {
   const now = new Date();
-  await AuthTokenModel.updateMany({ user: userId, type, usedAt: null }, { $set: { usedAt: now } });
+  await cancelTokens(userId, [type]);
   const token = newToken(32);
   const doc = await AuthTokenModel.create({ user: userId, type, tokenHash: hashToken(token), expiresAt: new Date(now.getTime() + LIFETIME_MS[type]) });
   return { token, id: String(doc._id) };

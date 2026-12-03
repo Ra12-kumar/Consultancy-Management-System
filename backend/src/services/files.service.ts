@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import type { Request, Response } from 'express';
 import multer from 'multer';
 import { env } from '../config/env.js';
@@ -73,6 +74,15 @@ export async function deleteStoredFiles(filter: Record<string, unknown>) {
   return (await StoredFileModel.deleteMany({ _id: { $in: files.map((f) => f._id) } })).deletedCount;
 }
 
+// Streams a file to the response. If the reader goes away part-way, the file is still closed and this finishes.
+export async function sendFile(full: string, res: Response) {
+  try {
+    await pipeline(createReadStream(full), res);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ERR_STREAM_PREMATURE_CLOSE') throw err;
+  }
+}
+
 // The owner, or an admin with the matching permission (photos: students.read; documents: enquiries.manage).
 export async function streamFile(req: Request, res: Response, id: string) {
   const f = await StoredFileModel.findById(id).lean();
@@ -92,5 +102,5 @@ export async function streamFile(req: Request, res: Response, id: string) {
   // PDFs and images can be viewed inline, but never as active content.
   res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
   res.setHeader('Content-Disposition', `${f.kind === 'photo' ? 'inline' : 'attachment'}; filename="${f.originalName.replace(/"/g, '')}"`);
-  await new Promise<void>((resolve, reject) => createReadStream(full).on('error', reject).on('end', resolve).pipe(res));
+  await sendFile(full, res);
 }

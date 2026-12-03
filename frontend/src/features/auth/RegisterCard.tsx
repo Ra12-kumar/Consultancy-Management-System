@@ -62,7 +62,7 @@ export default function RegisterCard() {
     setBusy(true);
     setFailure(null);
     try {
-      await apiPost<{ message: string }>("/auth/register", { name: form.name.trim(), email: form.email.trim(), mobile, password: form.password, ...(staff ? { accountType: type, inviteCode: form.inviteCode.trim() } : {}) });
+      await apiPost<{ message: string }>("/auth/register", { name: form.name.trim(), email: form.email.trim(), mobile, password: form.password, acceptTerms: true, ...(staff ? { accountType: type, inviteCode: form.inviteCode.trim() } : {}) });
       hardNavigate(`/verify-email?sent=1&email=${encodeURIComponent(form.email.trim())}`);
       return;
     } catch (err) {

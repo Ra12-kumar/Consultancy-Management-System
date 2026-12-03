@@ -7,7 +7,7 @@ Base URL: `/api/v1`. `/api` is an alias of version 1 (used by the web app and ex
 - Every response has an `X-Request-Id` header.
 - **Authentication:**
   - The `ec_sid` HttpOnly session cookie (SameSite=Lax, Secure in production).
-  - Writes that carry the cookie must come from an allowed origin (CSRF check), otherwise the answer is `403 CSRF_REJECTED`.
+  - Writes that carry the cookie must come from an allowed origin (CSRF check), otherwise the answer is `403 CSRF_REJECTED`. The same answer is given to any write with a foreign `Origin`, with or without the cookie.
 
 ## Health
 | Method | Path | Notes |

@@ -80,9 +80,9 @@ export function client() {
 }
 
 let n = 0;
-export async function registerStudent({ verify = true, name = 'Priya Sharma' }: { verify?: boolean; name?: string } = {}) {
+export async function registerStudent({ verify = true, name = 'Priya Sharma', email: wanted }: { verify?: boolean; name?: string; email?: string } = {}) {
   n += 1;
-  const email = `student${n}-${Date.now()}@example.com`;
+  const email = wanted ?? `student${n}-${Date.now()}@example.com`;
   const c = client();
   const res = await c.post('/api/auth/register', { name, email, mobile: `98765${String(10000 + n).slice(-5)}`, password: PASSWORD });
   expect(res.status, JSON.stringify(res.body)).toBe(201);

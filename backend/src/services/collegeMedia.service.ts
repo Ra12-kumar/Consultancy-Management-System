@@ -1,4 +1,3 @@
-import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Request, Response } from 'express';
@@ -16,7 +15,7 @@ import { ApiError } from '../utils/ApiError.js';
 import { actorFrom, audit } from './audit.service.js';
 import { imageUrl } from './collegeImages.service.js';
 import { invalidateDirectoryCache } from './directory/cache.js';
-import { PDF_TYPES, PHOTO_TYPES, deleteStoredFiles, saveUpload } from './files.service.js';
+import { PDF_TYPES, PHOTO_TYPES, deleteStoredFiles, saveUpload, sendFile } from './files.service.js';
 
 // College logo and brochure, and course pictures and brochures. Pictures are public college_image files
 // (served by /api/colleges/images/:id like the gallery); brochures are public PDFs (/api/colleges/brochures/:id).
@@ -87,7 +86,7 @@ export async function streamBrochure(res: Response, fileId: string) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
   res.setHeader('Content-Disposition', `inline; filename="${name}"`);
-  await new Promise<void>((resolve, reject) => createReadStream(full).on('error', reject).on('end', resolve).pipe(res));
+  await sendFile(full, res);
 }
 
 // Deleting is for colleges that were never used: drafts (or archived records) that no enquiry, application,

@@ -12,6 +12,7 @@ import { explorerColleges } from './services/collegeExplorer.service.js';
 import { scheduleWebsiteChecks } from './services/websiteHealth.service.js';
 import { flushErrorTracking, initErrorTracking } from './utils/errorTracking.js';
 import { logger } from './utils/logger.js';
+import { applyServerLimits } from './utils/serverLimits.js';
 
 initErrorTracking();
 let server: Server | null = null;
@@ -59,6 +60,7 @@ async function start() {
   server = createApp().listen(env.BACKEND_PORT, () => {
     logger.info({ port: env.BACKEND_PORT, env: env.NODE_ENV, mail: mailStatus(), collegeDbSearch: env.collegeDbConfigured ? 'enabled' : 'disabled (COLLEGEDB_API_KEY not set)' }, 'Education Consultancy API listening');
   });
+  applyServerLimits(server);
   // Email: check the SMTP login (nothing is sent), then start sending queued emails with retries.
   void verifyMailTransport();
   await loadTemplateOverrides();

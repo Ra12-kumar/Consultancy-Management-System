@@ -21,5 +21,6 @@ export function mobileProblem(mobile: string) {
   return "Enter a valid mobile number";
 }
 
-// A safe in-site redirect target (never another site).
-export const safeNext = (next: string | null, fallback: string) => (next && next.startsWith("/") && !next.startsWith("//") ? next : fallback);
+// A safe in-site redirect target (never another site). Browsers read "\" as "/" and drop tabs and new lines,
+// so "/\host" would leave the site: backslashes and control characters are refused.
+export const safeNext = (next: string | null, fallback: string) => (next && next.startsWith("/") && !next.startsWith("//") && !/\\|\p{Cc}/u.test(next) ? next : fallback);
