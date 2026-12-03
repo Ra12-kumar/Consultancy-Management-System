@@ -1,5 +1,5 @@
 import { parsePhoneNumberFromString } from 'libphonenumber-js';
-import mongoose from 'mongoose';
+import { isObjectId } from '../utils/ids.js';
 import { z } from 'zod';
 
 export const emailSchema = z.string().trim().toLowerCase().max(254).email('Enter a valid email address');
@@ -38,7 +38,7 @@ export const mobileSchema = z
 
 export const tokenSchema = z.string().trim().regex(/^[A-Za-z0-9_-]{32,100}$/, 'This link is not valid');
 
-export const objectIdSchema = z.string().refine((v) => mongoose.isValidObjectId(v) && /^[a-f0-9]{24}$/i.test(v), 'Invalid id');
+export const objectIdSchema = z.string().refine(isObjectId, 'Invalid id').transform((v) => v.toLowerCase());
 
 export const pagination = {
   page: z.coerce.number().int().min(1).max(10_000).default(1),

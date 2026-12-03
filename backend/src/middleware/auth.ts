@@ -27,9 +27,9 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
   const found = await sessionUser(req);
   if (!found) return next(ApiError.unauthorized('Please sign in to continue'));
   const u = found.user;
-  const mfaSetupRequired = env.ADMIN_MFA_REQUIRED && u.role === 'admin' && !u.mfa?.enabled;
+  const mfaSetupRequired = env.ADMIN_MFA_REQUIRED && u.role === 'admin' && !u.mfaEnabled;
   req.user = {
-    id: String(u._id),
+    id: u.id,
     name: u.name,
     email: u.email,
     role: u.role as Role,

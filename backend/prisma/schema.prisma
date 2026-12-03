@@ -336,6 +336,8 @@ model College {
   listingLevel          String    @default("detailed") @db.VarChar(10)
   sourceName            String    @default("") @db.VarChar(80)
   sourceUrl             String    @default("") @db.VarChar(500)
+  // Which directory importer last supplied this record (e.g. aishe-colleges).
+  sourceImporter        String    @default("") @db.VarChar(60)
   sourceFirstImportedAt DateTime? @db.Timestamptz(3)
   sourceLastSyncedAt    DateTime? @db.Timestamptz(3)
   sourceLastSeenAt      DateTime? @db.Timestamptz(3)
@@ -379,7 +381,7 @@ model College {
   @@index([status, state, district], map: "college_by_place")
   @@index([status, ownership, category], map: "college_by_kind")
   @@index([normalizedName, state], map: "college_duplicate_check")
-  @@index([sourceName, sourceLastSeenAt], map: "college_source_freshness")
+  @@index([sourceImporter, sourceLastSeenAt], map: "college_source_freshness")
   @@index([updatedAt(sort: Desc)], map: "college_admin_recent")
   @@map("colleges")
 }
@@ -1091,6 +1093,7 @@ model EmailDelivery {
 
 model CollegeImportJob {
   id             String    @id @default(dbgenerated("object_id()")) @db.Char(24)
+  importer       String    @default("") @db.VarChar(60)
   sourceName     String    @db.VarChar(120)
   sourceUrl      String    @default("") @db.VarChar(500)
   fileName       String    @db.VarChar(200)

@@ -1,9 +1,6 @@
-import mongoose from 'mongoose';
-import { CollegeModel } from '../models/College.js';
-import { CollegeCourseModel } from '../models/CollegeCourse.js';
-import { CollegeFeeModel } from '../models/CollegeFee.js';
-import { CourseModel } from '../models/Course.js';
-import { escapeRegex, pageMeta } from './catalog.service.js';
+import { prisma, type Prisma } from '../config/database.js';
+import { pageMeta } from './catalog.service.js';
+import { legacyOffering } from './legacy.js';
 import { brochureUrl, pictureUrl } from './collegeMedia.service.js';
 
 // Public course browser: active course offerings of published colleges only, filtered by degree level, place,
@@ -27,26 +24,22 @@ export type OfferingQuery = {
   limit: number;
 };
 
-type Lean = Record<string, unknown> & { _id: mongoose.Types.ObjectId };
+type Lean = Record<string, unknown> & { _id: string };
 
 export async function browseOfferings(q: OfferingQuery) {
-  const courseFilter: Record<string, unknown> = { isActive: true };
-  if (q.level) courseFilter.level = q.level;
-  if (q.course) courseFilter.slug = q.course;
-  const courses = (await CourseModel.find(courseFilter).select('name slug level category').lean()) as Lean[];
+  const courses = await prisma.course.findMany({ where: { isActive: true, ...(q.level && { level: q.level }), ...(q.course && { slug: q.course }) }, select: { id: true, name: true, slug: true, level: true, category: true }, orderBy: { id: 'asc' } });
   if (!courses.length) return { items: [], meta: pageMeta(q.page, q.limit, 0) };
-  const courseById = new Map(courses.map((c) => [String(c._id), c]));
+  const courseById = new Map(courses.map((c) => [c.id, c]));
 
-  const collegeFilter: Record<string, unknown> = { status: 'published' };
-  if (q.state) collegeFilter.state = new RegExp(`^${escapeRegex(q.state)}$`, 'i');
-  if (q.city) collegeFilter.city = new RegExp(`^${escapeRegex(q.city)}$`, 'i');
-  const colleges = (await CollegeModel.find(collegeFilter).select('name slug city state logoUrl isSample').lean()) as Lean[];
-  const collegeById = new Map(colleges.map((c) => [String(c._id), c]));
+  // State and city match whole names, ignoring case (like the former anchored regular expressions).
+  const collegeWhere: Prisma.CollegeWhereInput = { status: 'published', ...(q.state && { state: { equals: q.state, mode: 'insensitive' } }), ...(q.city && { city: { equals: q.city, mode: 'insensitive' } }) };
+  const colleges = await prisma.college.findMany({ where: collegeWhere, select: { id: true, name: true, slug: true, city: true, state: true, logoUrl: true, isSample: true }, orderBy: { id: 'asc' } });
+  const collegeById = new Map(colleges.map((c) => [c.id, c]));
   if (!colleges.length) return { items: [], meta: pageMeta(q.page, q.limit, 0) };
 
-  const offeringFilter: Record<string, unknown> = { status: 'active', college: { $in: colleges.map((c) => c._id) }, course: { $in: courses.map((c) => c._id) } };
-  if (q.mode) offeringFilter.mode = q.mode;
-  let offerings = (await CollegeCourseModel.find(offeringFilter).limit(5000).lean()) as Lean[];
+  let offerings = (
+    await prisma.collegeCourse.findMany({ where: { status: 'active', collegeId: { in: colleges.map((c) => c.id) }, courseId: { in: courses.map((c) => c.id) }, ...(q.mode && { mode: q.mode }) }, orderBy: { id: 'asc' }, take: 5000 })
+  ).map(legacyOffering) as unknown as Lean[];
 
   // Qualification: offerings that state no minimum are kept (eligibility is then for the counsellor to confirm).
   const mine = q.qualification ? RANK[q.qualification] : undefined;
@@ -62,9 +55,13 @@ export async function browseOfferings(q: OfferingQuery) {
   }
 
   // Latest published fee of each offering.
-  const fees = (await CollegeFeeModel.find({ collegeCourse: { $in: offerings.map((o) => o._id) }, status: 'published' }).sort({ academicYear: -1 }).select('collegeCourse academicYear officialTotalMinor annualOfficialMinor').lean()) as Lean[];
+  const fees = await prisma.collegeFee.findMany({
+    where: { collegeCourseId: { in: offerings.map((o) => o._id) }, status: 'published' },
+    orderBy: [{ academicYear: 'desc' }, { id: 'asc' }],
+    select: { collegeCourseId: true, academicYear: true, officialTotalMinor: true, annualOfficialMinor: true },
+  });
   const feeBy = new Map<string, Lean>();
-  for (const f of fees) if (!feeBy.has(String(f.collegeCourse))) feeBy.set(String(f.collegeCourse), f);
+  for (const f of fees) if (!feeBy.has(f.collegeCourseId)) feeBy.set(f.collegeCourseId, f as unknown as Lean);
   const yearly = (o: Lean) => {
     const f = feeBy.get(String(o._id));
     return f ? ((f.annualOfficialMinor as number | null) ?? (f.officialTotalMinor as number)) : null;

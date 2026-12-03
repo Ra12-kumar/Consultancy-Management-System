@@ -1,17 +1,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Request, Response } from 'express';
-import mongoose from 'mongoose';
 import { env } from '../config/env.js';
-import { AdmissionApplicationModel } from '../models/Admission.js';
-import { CollegeModel } from '../models/College.js';
-import { CollegeCourseModel } from '../models/CollegeCourse.js';
-import { CollegeFeeModel } from '../models/CollegeFee.js';
-import { EnquiryModel } from '../models/Enquiry.js';
-import { ScholarshipModel } from '../models/Scholarship.js';
-import { SavedComparisonModel, ShortlistModel } from '../models/Shortlist.js';
-import { StoredFileModel } from '../models/Support.js';
+import { prisma } from '../config/database.js';
 import { ApiError } from '../utils/ApiError.js';
+import { isObjectId } from '../utils/ids.js';
 import { actorFrom, audit } from './audit.service.js';
 import { imageUrl } from './collegeImages.service.js';
 import { invalidateDirectoryCache } from './directory/cache.js';
@@ -33,37 +26,46 @@ const SLOTS = {
 } as const satisfies Record<string, Slot>;
 export type MediaSlot = keyof typeof SLOTS;
 
-const modelFor = (slot: Slot) => (slot.model === 'college' ? CollegeModel : CollegeCourseModel) as unknown as mongoose.Model<Record<string, unknown>>;
+// The column behind each slot (the PostgreSQL columns end in "Id").
+const column = (slot: Slot) => `${slot.field}Id` as 'logoFileId' | 'brochureFileId' | 'imageFileId';
+async function current(slot: Slot, id: string): Promise<Record<string, string | null> | null> {
+  if (!isObjectId(id)) return null;
+  return slot.model === 'college'
+    ? prisma.college.findUnique({ where: { id }, select: { logoFileId: true, brochureFileId: true, logoUrl: true } })
+    : prisma.collegeCourse.findUnique({ where: { id }, select: { imageFileId: true, brochureFileId: true } });
+}
+async function save(slot: Slot, id: string, data: Record<string, string | null>) {
+  if (slot.model === 'college') await prisma.college.update({ where: { id }, data });
+  else await prisma.collegeCourse.update({ where: { id }, data });
+}
 
 export async function setMedia(req: Request, slotName: MediaSlot, id: string, file: Express.Multer.File | undefined) {
   const slot = SLOTS[slotName];
-  const Model = modelFor(slot);
-  const before = await Model.findById(id).lean();
+  const before = await current(slot, id);
   if (!before) throw ApiError.notFound(slot.model === 'college' ? 'College not found' : 'Course offering not found');
   const pdf = slot.field === 'brochureFile';
   const stored = await saveUpload(file, { owner: req.user!.id, uploadedBy: req.user!.id, kind: pdf ? 'brochure' : 'college_image', allowed: pdf ? PDF_TYPES : PHOTO_TYPES });
-  const set: Record<string, unknown> = { [slot.field]: stored._id };
+  const set: Record<string, string | null> = { [column(slot)]: stored.id };
   // An uploaded logo replaces the logo address, so every page that shows logoUrl shows the upload.
-  if (slotName === 'college:logo') set.logoUrl = imageUrl(stored._id);
-  await Model.updateOne({ _id: id }, { $set: set });
-  const old = before[slot.field];
-  if (old) await deleteStoredFiles({ _id: old, kind: pdf ? 'brochure' : 'college_image' });
+  if (slotName === 'college:logo') set.logoUrl = imageUrl(stored.id);
+  await save(slot, id, set);
+  const old = before[column(slot)];
+  if (old) await deleteStoredFiles({ id: old, kind: pdf ? 'brochure' : 'college_image' });
   if (slot.model === 'college') invalidateDirectoryCache();
-  await audit(actorFrom(req), `catalog.${slotName.replace(':', '_')}_uploaded`, { type: slot.model, id }, req, { file: String(stored._id), size: stored.size });
-  return { url: pdf ? brochureUrl(stored._id) : pictureUrl(stored._id), name: stored.originalName };
+  await audit(actorFrom(req), `catalog.${slotName.replace(':', '_')}_uploaded`, { type: slot.model, id }, req, { file: stored.id, size: stored.size });
+  return { url: pdf ? brochureUrl(stored.id) : pictureUrl(stored.id), name: stored.originalName };
 }
 
 export async function removeMedia(req: Request, slotName: MediaSlot, id: string) {
   const slot = SLOTS[slotName];
-  const Model = modelFor(slot);
-  const before = await Model.findById(id).lean();
+  const before = await current(slot, id);
   if (!before) throw ApiError.notFound(slot.model === 'college' ? 'College not found' : 'Course offering not found');
-  const old = before[slot.field];
+  const old = before[column(slot)];
   if (!old) return { removed: false };
-  const unset: Record<string, unknown> = { [slot.field]: null };
+  const unset: Record<string, string | null> = { [column(slot)]: null };
   if (slotName === 'college:logo' && before.logoUrl === imageUrl(old)) unset.logoUrl = '';
-  await Model.updateOne({ _id: id }, { $set: unset });
-  await deleteStoredFiles({ _id: old, kind: slot.field === 'brochureFile' ? 'brochure' : 'college_image' });
+  await save(slot, id, unset);
+  await deleteStoredFiles({ id: old, kind: slot.field === 'brochureFile' ? 'brochure' : 'college_image' });
   if (slot.model === 'college') invalidateDirectoryCache();
   await audit(actorFrom(req), `catalog.${slotName.replace(':', '_')}_removed`, { type: slot.model, id }, req);
   return { removed: true };
@@ -71,7 +73,7 @@ export async function removeMedia(req: Request, slotName: MediaSlot, id: string)
 
 // Public, read-only: only files stored as brochures (never student documents).
 export async function streamBrochure(res: Response, fileId: string) {
-  const f = await StoredFileModel.findOne({ _id: fileId, kind: 'brochure' }).lean();
+  const f = isObjectId(fileId) ? await prisma.storedFile.findFirst({ where: { id: fileId, kind: 'brochure' } }) : null;
   if (!f) throw ApiError.notFound('Brochure not found');
   const full = path.join(env.uploadDir, f.key);
   try {
@@ -92,31 +94,25 @@ export async function streamBrochure(res: Response, fileId: string) {
 // Deleting is for colleges that were never used: drafts (or archived records) that no enquiry, application,
 // shortlist, comparison or scholarship refers to. Anything used is kept and can be made inactive instead.
 export async function deleteCollege(req: Request, id: string) {
-  const c = await CollegeModel.findById(id).lean();
+  const c = isObjectId(id) ? await prisma.college.findUnique({ where: { id }, include: { images: true } }) : null;
   if (!c) throw ApiError.notFound('College not found');
   if (c.status === 'published') throw new ApiError(409, 'COLLEGE_ACTIVE', 'Unpublish (make inactive) the college before deleting it.');
-  const oid = new mongoose.Types.ObjectId(id);
-  const [enquiry, application, shortlist, comparison, scholarship] = await Promise.all([
-    EnquiryModel.exists({ $or: [{ 'preferences.colleges': oid }, { 'feeEstimates.college': oid }] }),
-    AdmissionApplicationModel.exists({ college: oid }),
-    ShortlistModel.exists({ college: oid }),
-    SavedComparisonModel.exists({ colleges: oid }),
-    ScholarshipModel.exists({ college: oid }),
+  const [enquiry, quoted, application, shortlist, comparison, scholarship] = await Promise.all([
+    prisma.enquiryCollege.findFirst({ where: { collegeId: id }, select: { enquiryId: true } }),
+    prisma.$queryRaw<unknown[]>`SELECT 1 FROM enquiries WHERE "feeEstimates" @> ${JSON.stringify([{ college: id }])}::jsonb LIMIT 1`,
+    prisma.admissionApplication.findFirst({ where: { collegeId: id }, select: { id: true } }),
+    prisma.shortlist.findFirst({ where: { collegeId: id }, select: { id: true } }),
+    prisma.savedComparisonCollege.findFirst({ where: { collegeId: id }, select: { comparisonId: true } }),
+    prisma.scholarship.findFirst({ where: { collegeId: id }, select: { id: true } }),
   ]);
-  if (enquiry || application || shortlist || comparison || scholarship) {
+  if (enquiry || quoted.length || application || shortlist || comparison || scholarship) {
     throw new ApiError(409, 'IN_USE', 'Students or enquiries already refer to this college, so it cannot be deleted. Keep it inactive instead.');
   }
-  const offerings = await CollegeCourseModel.find({ college: oid }).select('imageFile brochureFile').lean();
-  const files = [
-    ...((c.images as Array<{ file: unknown }> | undefined) ?? []).map((i) => i.file),
-    c.logoFile,
-    c.brochureFile,
-    ...offerings.flatMap((o) => [o.imageFile, o.brochureFile]),
-  ].filter(Boolean);
-  await CollegeFeeModel.deleteMany({ college: oid });
-  await CollegeCourseModel.deleteMany({ college: oid });
-  await CollegeModel.deleteOne({ _id: oid });
-  if (files.length) await deleteStoredFiles({ _id: { $in: files }, kind: { $in: ['college_image', 'brochure'] } });
+  const offerings = await prisma.collegeCourse.findMany({ where: { collegeId: id }, select: { imageFileId: true, brochureFileId: true } });
+  const files = [...c.images.map((i) => i.fileId), c.logoFileId, c.brochureFileId, ...offerings.flatMap((o) => [o.imageFileId, o.brochureFileId])].filter((f): f is string => Boolean(f));
+  // Fees, offerings and the college go together, or not at all (images and review items follow the college).
+  await prisma.$transaction([prisma.collegeFee.deleteMany({ where: { collegeId: id } }), prisma.collegeCourse.deleteMany({ where: { collegeId: id } }), prisma.college.delete({ where: { id } })]);
+  if (files.length) await deleteStoredFiles({ id: { in: files }, kind: { in: ['college_image', 'brochure'] } });
   invalidateDirectoryCache();
   await audit(actorFrom(req), 'catalog.college_deleted', { type: 'college', id }, req, { name: c.name, slug: c.slug, offerings: offerings.length });
   return { deleted: true };

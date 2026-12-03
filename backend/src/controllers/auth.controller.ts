@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { mailStatus } from '../config/mail.js';
-import { UserModel, toPublicUser } from '../models/User.js';
+import { prisma } from '../config/database.js';
+import { toPublicUser } from '../models/User.js';
 import * as auth from '../services/auth.service.js';
 import { endAllSessions, endSession } from '../services/session.service.js';
 import { sendSuccess } from '../utils/response.js';
@@ -34,7 +35,7 @@ export async function logoutAll(req: Request, res: Response) {
 }
 
 export async function me(req: Request, res: Response) {
-  const user = await UserModel.findById(req.user!.id).lean();
+  const user = await prisma.user.findUnique({ where: { id: req.user!.id } });
   sendSuccess(res, { user: user ? toPublicUser(user) : null });
 }
 

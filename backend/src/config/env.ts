@@ -30,9 +30,14 @@ const schema = z
     FRONTEND_URL: z.string().url().default('http://localhost:3000'),
     // Browser origins allowed to call the API (CORS) and to send cookie-authenticated writes (CSRF check).
     CORS_ORIGINS: csv,
-    MONGODB_URI: z.string().regex(/^mongodb(\+srv)?:\/\//, 'must be a mongodb:// or mongodb+srv:// URI'),
-    // Connections per API instance. Keep (instances x this) within the database plan's connection limit.
-    MONGODB_MAX_POOL_SIZE: z.preprocess(emptyToUndefined, z.coerce.number().int().min(5).max(500).default(100)),
+    // PostgreSQL (Neon): the POOLED connection string the app uses. DIRECT_URL (non-pooled) is used only by
+    // Prisma migrations and the one-time data copy.
+    DATABASE_URL: z.string().regex(/^postgres(ql)?:\/\//, 'must be a postgresql:// connection string'),
+    DIRECT_URL: z.preprocess(emptyToUndefined, z.string().regex(/^postgres(ql)?:\/\//, 'must be a postgresql:// connection string').optional()),
+    // Connections per API instance. Neon's pooler multiplexes them; keep it small on the free plan.
+    DATABASE_POOL_SIZE: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(100).default(10)),
+    // The former MongoDB database: read only by the migration scripts (db:backup, db:migrate-to-postgres).
+    MONGODB_URI: z.preprocess(emptyToUndefined, z.string().regex(/^mongodb(\+srv)?:\/\//, 'must be a mongodb:// or mongodb+srv:// URI').optional()),
     SESSION_SECRET: z.string().min(32, 'must be at least 32 characters'),
     SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(30).default(7),
     SESSION_MAX_DAYS: z.coerce.number().int().min(1).max(90).default(30),
@@ -86,7 +91,7 @@ const schema = z
   })
   .superRefine((env, ctx) => {
     // This project's data must never go to the Gym application's database.
-    if (/\/mockmentor_gym/i.test(env.MONGODB_URI)) {
+    if (env.MONGODB_URI && /\/mockmentor_gym/i.test(env.MONGODB_URI)) {
       ctx.addIssue({ code: 'custom', path: ['MONGODB_URI'], message: "points at the Gym application database; use this project's own database" });
     }
     if (env.NODE_ENV === 'production') {

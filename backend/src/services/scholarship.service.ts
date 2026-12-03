@@ -1,33 +1,34 @@
 import type { Request } from 'express';
-import mongoose from 'mongoose';
 import { env } from '../config/env.js';
-import { CollegeModel } from '../models/College.js';
-import { CourseModel } from '../models/Course.js';
-import { EnquiryModel, FINISHED_STATUSES } from '../models/Enquiry.js';
-import { LocationModel } from '../models/Location.js';
-import { FINISHED_SCHOLARSHIP_APPS, ScholarshipApplicationModel, ScholarshipModel } from '../models/Scholarship.js';
-import { StudentProfileModel } from '../models/StudentProfile.js';
-import { UserModel } from '../models/User.js';
+import { isUniqueViolation, Prisma, prisma, runAtomically } from '../config/database.js';
+import { FINISHED_STATUSES } from '../models/Enquiry.js';
+import { FINISHED_SCHOLARSHIP_APPS } from '../models/Scholarship.js';
 import { ApiError } from '../utils/ApiError.js';
+import { isObjectId } from '../utils/ids.js';
 import { actorFrom, audit } from './audit.service.js';
-import { escapeRegex, pageMeta } from './catalog.service.js';
-import { frontendLink, nextReference, oid, safeEmail } from './enquiryShared.js';
+import { pageMeta } from './catalog.service.js';
+import { frontendLink, nextReference, safeEmail } from './enquiryShared.js';
+import { SCHOLARSHIP_INCLUDE, legacyScholarship, legacyScholarshipApplication } from './legacy.js';
 import { checkEligibility, type Facts } from './scholarshipEligibility.js';
 
-type Lean = Record<string, any> & { _id: mongoose.Types.ObjectId }; // eslint-disable-line @typescript-eslint/no-explicit-any
+type Lean = Record<string, any> & { _id: string }; // eslint-disable-line @typescript-eslint/no-explicit-any
 const invalid = (field: string, message: string, code = 'VALIDATION_ERROR') => new ApiError(422, code, message, [{ field, message }]);
-const isDuplicate = (err: unknown) => (err as { code?: number })?.code === 11000;
+const isDuplicate = (err: unknown) => isUniqueViolation(err);
+const S = (rows: Array<Parameters<typeof legacyScholarship>[0]>) => rows.map(legacyScholarship) as unknown as Lean[];
+const A = (a: Parameters<typeof legacyScholarshipApplication>[0]) => legacyScholarshipApplication(a) as unknown as Lean;
 const ACTIVE_APP = ['submitted', 'under_review', 'documents_pending', 'approved'];
 export const STATUS_LABELS: Record<string, string> = { submitted: 'Submitted', under_review: 'Under review', documents_pending: 'Documents needed', approved: 'Approved', rejected: 'Not approved', withdrawn: 'Withdrawn' };
 
 // ---- Views ----
 
+const withLegacyId = <T extends { id: string }>(rows: T[]) => rows.map((x) => ({ ...x, _id: x.id }));
+
 async function lookups(list: Lean[]) {
   const ids = (k: (s: Lean) => unknown[]) => [...new Set(list.flatMap(k).filter(Boolean).map(String))];
   const [courses, states, colleges] = await Promise.all([
-    CourseModel.find({ _id: { $in: ids((s) => s.eligibility?.courses ?? []) } }).select('name slug').lean(),
-    LocationModel.find({ _id: { $in: ids((s) => s.eligibility?.states ?? []) } }).select('name slug').lean(),
-    CollegeModel.find({ _id: { $in: ids((s) => [s.college]) } }).select('name slug status').lean(),
+    prisma.course.findMany({ where: { id: { in: ids((s) => s.eligibility?.courses ?? []) } }, select: { id: true, name: true, slug: true } }).then(withLegacyId),
+    prisma.location.findMany({ where: { id: { in: ids((s) => s.eligibility?.states ?? []) } }, select: { id: true, name: true, slug: true } }).then(withLegacyId),
+    prisma.college.findMany({ where: { id: { in: ids((s) => [s.college]) } }, select: { id: true, name: true, slug: true, status: true } }).then(withLegacyId),
   ]);
   const map = <T extends { _id: unknown }>(a: T[]) => new Map(a.map((x) => [String(x._id), x]));
   return { courses: map(courses), states: map(states), colleges: map(colleges) };
@@ -82,43 +83,47 @@ const labelsOf = (l: Lookups) => Object.fromEntries([...l.courses.values(), ...l
 // ---- Public ----
 
 export async function listScholarships(q: { q?: string; provider?: string; college?: string; course?: string; state?: string; open?: 'yes'; page: number; limit: number }) {
-  const filter: Record<string, unknown> = { status: 'published' };
-  if (q.q) filter.$or = [{ name: new RegExp(escapeRegex(q.q), 'i') }, { providerName: new RegExp(escapeRegex(q.q), 'i') }];
-  if (q.provider) filter.providerType = q.provider;
+  const where: Prisma.ScholarshipWhereInput[] = [{ status: 'published' }];
+  if (q.q) where.push({ OR: [{ name: { contains: q.q, mode: 'insensitive' } }, { providerName: { contains: q.q, mode: 'insensitive' } }] });
+  if (q.provider) where.push({ providerType: q.provider });
   const empty = { items: [], meta: pageMeta(q.page, q.limit, 0) };
   if (q.college) {
-    const c = await CollegeModel.findOne({ slug: q.college, status: 'published' }).select('_id').lean();
+    const c = await prisma.college.findFirst({ where: { slug: q.college, status: 'published' }, select: { id: true } });
     if (!c) return empty;
-    filter.college = c._id;
+    where.push({ collegeId: c.id });
   }
   if (q.course) {
-    const c = await CourseModel.findOne({ slug: q.course }).select('_id').lean();
+    const c = await prisma.course.findUnique({ where: { slug: q.course }, select: { id: true } });
     if (!c) return empty;
     // Scholarships for that course or for any course.
-    filter.$and = [{ $or: [{ 'eligibility.courses': c._id }, { 'eligibility.courses': { $size: 0 } }] }];
+    where.push({ OR: [{ eligibilityCourses: { some: { courseId: c.id } } }, { eligibilityCourses: { none: {} } }] });
   }
   if (q.state) {
-    const st = await LocationModel.findOne({ slug: q.state }).select('_id').lean();
+    const st = await prisma.location.findUnique({ where: { slug: q.state }, select: { id: true } });
     if (!st) return empty;
-    filter.$and = [...((filter.$and as object[]) ?? []), { $or: [{ 'eligibility.states': st._id }, { 'eligibility.states': { $size: 0 } }] }];
+    where.push({ OR: [{ eligibilityStates: { some: { locationId: st.id } } }, { eligibilityStates: { none: {} } }] });
   }
-  if (q.open === 'yes') filter.$and = [...((filter.$and as object[]) ?? []), { $or: [{ applicationDeadline: null }, { applicationDeadline: { $gte: new Date() } }] }];
-  const [items, total] = await Promise.all([
-    ScholarshipModel.aggregate<Lean>([{ $match: filter }, { $addFields: { _noDeadline: { $cond: [{ $eq: [{ $ifNull: ['$applicationDeadline', null] }, null] }, 1, 0] } } }, { $sort: { _noDeadline: 1, applicationDeadline: 1, name: 1, _id: 1 } }, { $skip: (q.page - 1) * q.limit }, { $limit: q.limit }]),
-    ScholarshipModel.countDocuments(filter),
+  if (q.open === 'yes') where.push({ OR: [{ applicationDeadline: null }, { applicationDeadline: { gte: new Date() } }] });
+  // Scholarships with a deadline first (soonest first), then by name.
+  const [rows, total] = await Promise.all([
+    prisma.scholarship.findMany({ where: { AND: where }, orderBy: [{ applicationDeadline: { sort: 'asc', nulls: 'last' } }, { name: 'asc' }, { id: 'asc' }], skip: (q.page - 1) * q.limit, take: q.limit, include: SCHOLARSHIP_INCLUDE }),
+    prisma.scholarship.count({ where: { AND: where } }),
   ]);
+  const items = S(rows);
   const l = await lookups(items);
   return { items: items.map((s) => toPublicScholarship(s, l)), meta: pageMeta(q.page, q.limit, total) };
 }
 
 export async function scholarshipDetail(slug: string) {
-  const s = (await ScholarshipModel.findOne({ slug, status: 'published' }).lean()) as Lean | null;
-  if (!s) throw ApiError.notFound('Scholarship not found');
+  const row = await prisma.scholarship.findFirst({ where: { slug, status: 'published' }, include: SCHOLARSHIP_INCLUDE });
+  if (!row) throw ApiError.notFound('Scholarship not found');
+  const s = S([row])[0]!;
   return toPublicScholarship(s, await lookups([s]));
 }
 
 // College ids that have published college scholarships (for the directory's "has scholarships" filter).
-export const collegesWithScholarships = () => ScholarshipModel.distinct('college', { status: 'published', providerType: 'college', college: { $ne: null } });
+export const collegesWithScholarships = async () =>
+  (await prisma.scholarship.findMany({ where: { status: 'published', providerType: 'college', collegeId: { not: null } }, distinct: ['collegeId'], select: { collegeId: true } })).map((s) => s.collegeId!);
 
 // ---- Student: preliminary eligibility ----
 
@@ -127,19 +132,21 @@ type Declared = { familyIncomeMinor?: number | null; category?: string | null; g
 // The student's facts: marks and state from their profile, courses from the declared course or their open enquiries,
 // and what they declare now (income, category, gender). Declared facts are not stored on the profile.
 async function studentFacts(req: Request, declared: Declared): Promise<Facts & { stateName: string }> {
-  const profile = await StudentProfileModel.findOne({ user: req.user!.id }).lean();
-  const stateName = profile?.personal?.state ?? '';
-  const state = stateName ? await LocationModel.findOne({ kind: 'state', name: new RegExp(`^${escapeRegex(stateName)}$`, 'i') }).select('_id').lean() : null;
+  const profile = await prisma.studentProfile.findUnique({ where: { userId: req.user!.id } });
+  const stateName = profile?.state ?? '';
+  const state = stateName ? await prisma.location.findFirst({ where: { kind: 'state', name: { equals: stateName, mode: 'insensitive' } }, select: { id: true } }) : null;
   let courses = declared.course ? [declared.course] : [];
   if (!courses.length) {
-    const enquiries = await EnquiryModel.find({ student: req.user!.id, status: { $nin: FINISHED_STATUSES } }).select('preferences.courses').lean();
-    courses = [...new Set(enquiries.flatMap((e) => (e.preferences?.courses ?? []).map(String)))];
+    const enquiries = await prisma.enquiry.findMany({ where: { studentId: req.user!.id, status: { notIn: FINISHED_STATUSES } }, orderBy: { id: 'asc' }, select: { courses: { orderBy: { position: 'asc' }, select: { courseId: true } } } });
+    courses = [...new Set(enquiries.flatMap((e) => e.courses.map((c) => c.courseId)))];
   }
-  return { courses, percentage: profile?.academic?.percentage ?? null, familyIncomeMinor: declared.familyIncomeMinor ?? null, state: state ? String(state._id) : null, category: declared.category ?? null, gender: declared.gender ?? null, stateName };
+  const percentage = (profile?.academic as { percentage?: number | null } | undefined)?.percentage ?? null;
+  return { courses, percentage, familyIncomeMinor: declared.familyIncomeMinor ?? null, state: state?.id ?? null, category: declared.category ?? null, gender: declared.gender ?? null, stateName };
 }
 
 export async function checkMyEligibility(req: Request, declared: Declared, slug?: string) {
-  const list = (await ScholarshipModel.find({ status: 'published', ...(slug && { slug }) }).sort({ applicationDeadline: 1, name: 1 }).limit(200).lean()) as Lean[];
+  // MongoDB's ascending order: scholarships without a deadline first.
+  const list = S(await prisma.scholarship.findMany({ where: { status: 'published', ...(slug && { slug }) }, orderBy: [{ applicationDeadline: { sort: 'asc', nulls: 'first' } }, { name: 'asc' }, { id: 'asc' }], take: 200, include: SCHOLARSHIP_INCLUDE }));
   if (slug && !list.length) throw ApiError.notFound('Scholarship not found');
   const facts = await studentFacts(req, declared);
   const l = await lookups(list);
@@ -170,18 +177,19 @@ const toStudentApplication = (a: Lean) => ({
 });
 
 async function notifyAdmins(a: Lean) {
-  const admins = await UserModel.find({ role: 'admin', status: 'active', permissions: 'scholarships.manage' }).select('email').lean();
+  const admins = await prisma.user.findMany({ where: { role: 'admin', status: 'active', permissions: { has: 'scholarships.manage' } }, select: { email: true } });
   for (const to of new Set([...admins.map((x) => x.email), ...env.ADMIN_NOTIFY_EMAILS])) {
     await safeEmail({ to, template: 'scholarship_new_admin', params: { reference: a.reference, name: a.studentSnapshot.name, scholarship: a.scholarshipName, link: frontendLink(`/admin/scholarship-applications/${String(a._id)}`) }, dedupeKey: `sch-new:${String(a._id)}:${to}` });
   }
 }
 
 export async function applyForScholarship(req: Request, input: Declared & { scholarship: string; enquiry?: string | null; statement: string }) {
-  const s = (await ScholarshipModel.findOne({ _id: input.scholarship, status: 'published' }).lean()) as Lean | null;
-  if (!s) throw ApiError.notFound('Scholarship not found');
+  const row = await prisma.scholarship.findFirst({ where: { id: input.scholarship, status: 'published' }, include: SCHOLARSHIP_INCLUDE });
+  if (!row) throw ApiError.notFound('Scholarship not found');
+  const s = S([row])[0]!;
   if (!isOpen(s)) throw new ApiError(409, 'SCHOLARSHIP_CLOSED', 'Applications for this scholarship have closed');
-  if (input.enquiry && !(await EnquiryModel.exists({ _id: input.enquiry, student: req.user!.id }))) throw invalid('enquiry', 'Choose one of your enquiries');
-  if (await ScholarshipApplicationModel.exists({ student: req.user!.id, scholarship: s._id, status: { $in: ACTIVE_APP } })) {
+  if (input.enquiry && !(await prisma.enquiry.findFirst({ where: { id: input.enquiry, studentId: req.user!.id }, select: { id: true } }))) throw invalid('enquiry', 'Choose one of your enquiries');
+  if (await prisma.scholarshipApplication.findFirst({ where: { studentId: req.user!.id, scholarshipId: s._id, status: { in: ACTIVE_APP } }, select: { id: true } })) {
     throw new ApiError(409, 'ALREADY_APPLIED', 'You already have an application for this scholarship');
   }
   const facts = await studentFacts(req, input);
@@ -190,54 +198,56 @@ export async function applyForScholarship(req: Request, input: Declared & { scho
   if (prelim.result === 'not_eligible') {
     throw new ApiError(422, 'NOT_ELIGIBLE', 'Based on the details given you do not meet this scholarship’s criteria. Talk to your counsellor if you think this is wrong.', prelim.reasons.filter((r) => r.ok === false).map((r) => ({ field: r.rule, message: r.message })));
   }
-  const user = await UserModel.findById(req.user!.id).select('name email').lean();
+  const user = await prisma.user.findUnique({ where: { id: req.user!.id }, select: { name: true, email: true } });
   let a;
   try {
-    a = await ScholarshipApplicationModel.create({
-      reference: await nextReference('SCH'),
-      scholarship: s._id,
-      scholarshipName: s.name,
-      student: req.user!.id,
-      enquiry: input.enquiry ?? null,
-      studentSnapshot: { name: user!.name, email: user!.email, percentage: facts.percentage, state: facts.stateName },
-      declared: { familyIncomeMinor: input.familyIncomeMinor ?? null, category: input.category ?? null, gender: input.gender ?? null, course: input.course ?? null },
-      statement: input.statement,
-      preliminary: prelim,
-      history: [{ from: null, to: 'submitted', by: req.user!.id, byName: user!.name, note: '' }],
+    a = await prisma.scholarshipApplication.create({
+      data: {
+        reference: await nextReference('SCH'),
+        scholarshipId: s._id,
+        scholarshipName: s.name,
+        studentId: req.user!.id,
+        enquiryId: input.enquiry ?? null,
+        studentSnapshot: { name: user!.name, email: user!.email, percentage: facts.percentage, state: facts.stateName },
+        declaredFamilyIncomeMinor: input.familyIncomeMinor ?? null,
+        declaredCategory: input.category ?? null,
+        declaredGender: input.gender ?? null,
+        declaredCourseId: input.course ?? null,
+        statement: input.statement,
+        preliminary: prelim as unknown as Prisma.InputJsonValue,
+        history: [{ from: null, to: 'submitted', by: req.user!.id, byName: user!.name, note: '', at: new Date().toISOString() }],
+      },
     });
   } catch (err) {
     if (isDuplicate(err)) throw new ApiError(409, 'ALREADY_APPLIED', 'You already have an application for this scholarship');
     throw err;
   }
-  const doc = a.toObject() as Lean;
-  await audit(actorFrom(req), 'scholarship.applied', { type: 'scholarship_application', id: String(a._id) }, req, { scholarship: String(s._id) });
-  await safeEmail({ to: user!.email, template: 'scholarship_received', params: { reference: a.reference, name: user!.name, scholarship: s.name, link: frontendLink('/student/scholarships') }, dedupeKey: `sch-ack:${String(a._id)}` });
+  const doc = A(a);
+  await audit(actorFrom(req), 'scholarship.applied', { type: 'scholarship_application', id: a.id }, req, { scholarship: s._id });
+  await safeEmail({ to: user!.email, template: 'scholarship_received', params: { reference: a.reference, name: user!.name, scholarship: s.name, link: frontendLink('/student/scholarships') }, dedupeKey: `sch-ack:${a.id}` });
   await notifyAdmins(doc);
   return toStudentApplication(doc);
 }
 
 export async function myScholarshipApplications(req: Request) {
-  return ((await ScholarshipApplicationModel.find({ student: req.user!.id }).sort({ createdAt: -1 }).lean()) as Lean[]).map(toStudentApplication);
+  return (await prisma.scholarshipApplication.findMany({ where: { studentId: req.user!.id }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] })).map((a) => toStudentApplication(A(a)));
 }
 
 export async function withdrawScholarshipApplication(req: Request, reference: string) {
-  const a = (await ScholarshipApplicationModel.findOne({ reference, student: req.user!.id }).lean()) as Lean | null;
+  const a = await prisma.scholarshipApplication.findFirst({ where: { reference, studentId: req.user!.id } });
   if (!a) throw ApiError.notFound('Application not found');
   if (FINISHED_SCHOLARSHIP_APPS.includes(a.status)) throw new ApiError(409, 'APPLICATION_FINISHED', 'This application is already decided or withdrawn');
-  const updated = await ScholarshipApplicationModel.findOneAndUpdate({ _id: a._id, status: a.status }, { $set: { status: 'withdrawn' }, $push: { history: { from: a.status, to: 'withdrawn', by: req.user!.id, byName: req.user!.name, note: 'Withdrawn by you' } } }, { new: true }).lean();
-  if (!updated) throw new ApiError(409, 'STATUS_CHANGED', 'This application was just updated. Reload and try again.');
-  return toStudentApplication(updated as Lean);
+  return toStudentApplication(await runAtomically((tx) => moveApplication(tx, a.id, a.status, 'withdrawn', { by: req.user!.id, byName: req.user!.name, note: 'Withdrawn by you' }, {})));
 }
 
 // ---- Admin: scholarships (scholarships.manage) ----
 
 export async function adminScholarships(q: { q?: string; status?: string; page: number; limit: number }) {
-  const filter: Record<string, unknown> = {};
-  if (q.q) filter.name = new RegExp(escapeRegex(q.q), 'i');
-  if (q.status) filter.status = q.status;
-  const [items, total] = await Promise.all([ScholarshipModel.find(filter).sort({ updatedAt: -1 }).skip((q.page - 1) * q.limit).limit(q.limit).lean(), ScholarshipModel.countDocuments(filter)]);
-  const counts = new Map((await ScholarshipApplicationModel.aggregate<{ _id: mongoose.Types.ObjectId; n: number }>([{ $match: { scholarship: { $in: items.map((i) => i._id) } } }, { $group: { _id: '$scholarship', n: { $sum: 1 } } }])).map((c) => [String(c._id), c.n]));
-  return { items: (items as Lean[]).map((s) => ({ ...toAdmin(s), applications: counts.get(String(s._id)) ?? 0 })), meta: pageMeta(q.page, q.limit, total) };
+  const where: Prisma.ScholarshipWhereInput = { ...(q.q && { name: { contains: q.q, mode: 'insensitive' } }), ...(q.status && { status: q.status }) };
+  const [rows, total] = await Promise.all([prisma.scholarship.findMany({ where, orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }], skip: (q.page - 1) * q.limit, take: q.limit, include: SCHOLARSHIP_INCLUDE }), prisma.scholarship.count({ where })]);
+  const items = S(rows);
+  const counts = new Map((await prisma.scholarshipApplication.groupBy({ by: ['scholarshipId'], where: { scholarshipId: { in: items.map((i) => i._id) } }, _count: { _all: true } })).map((c) => [c.scholarshipId, c._count._all]));
+  return { items: items.map((s) => ({ ...toAdmin(s), applications: counts.get(s._id) ?? 0 })), meta: pageMeta(q.page, q.limit, total) };
 }
 
 function toAdmin(s: Lean) {
@@ -264,25 +274,54 @@ function toAdmin(s: Lean) {
 }
 
 export async function adminScholarship(id: string) {
-  const s = (await ScholarshipModel.findById(id).lean()) as Lean | null;
-  if (!s) throw ApiError.notFound('Scholarship not found');
-  return toAdmin(s);
+  const row = isObjectId(id) ? await prisma.scholarship.findUnique({ where: { id }, include: SCHOLARSHIP_INCLUDE }) : null;
+  if (!row) throw ApiError.notFound('Scholarship not found');
+  return toAdmin(S([row])[0]!);
 }
 
 async function assertRefs(input: Record<string, any>) { // eslint-disable-line @typescript-eslint/no-explicit-any
-  if (input.college && !(await CollegeModel.exists({ _id: input.college }))) throw invalid('college', 'Choose a college');
+  if (input.college && !(await prisma.college.findUnique({ where: { id: input.college }, select: { id: true } }))) throw invalid('college', 'Choose a college');
   const courses = input.eligibility?.courses ?? [];
-  if (courses.length && (await CourseModel.countDocuments({ _id: { $in: courses } })) !== courses.length) throw invalid('eligibility.courses', 'Choose courses from the list');
+  if (courses.length && (await prisma.course.count({ where: { id: { in: courses } } })) !== courses.length) throw invalid('eligibility.courses', 'Choose courses from the list');
   const states = input.eligibility?.states ?? [];
-  if (states.length && (await LocationModel.countDocuments({ _id: { $in: states }, kind: 'state' })) !== states.length) throw invalid('eligibility.states', 'Choose states from the list');
+  if (states.length && (await prisma.location.count({ where: { id: { in: states }, kind: 'state' } })) !== states.length) throw invalid('eligibility.states', 'Choose states from the list');
+}
+
+// The form's nested fields as columns; eligible courses and states go to their own tables.
+type ScholarshipForm = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+function scholarshipColumns(input: ScholarshipForm) {
+  const { college, benefit, eligibility, ...rest } = input;
+  return {
+    ...rest,
+    ...(college !== undefined && { collegeId: college }),
+    ...(benefit !== undefined && { benefitType: benefit.type, benefitValue: benefit.value ?? null, benefitMaxMinor: benefit.maxMinor ?? null, benefitDescription: benefit.description ?? '' }),
+    ...(eligibility !== undefined && {
+      eligibilityMinPercentage: eligibility.minPercentage ?? null,
+      eligibilityMaxFamilyIncomeMinor: eligibility.maxFamilyIncomeMinor ?? null,
+      eligibilityCategories: eligibility.categories ?? [],
+      eligibilityGenders: eligibility.genders ?? [],
+      eligibilityNotes: eligibility.notes ?? '',
+    }),
+  } as Prisma.ScholarshipUncheckedCreateInput;
+}
+async function replaceEligibilityLists(tx: Prisma.TransactionClient, id: string, eligibility: ScholarshipForm | undefined) {
+  if (!eligibility) return;
+  await tx.scholarshipCourse.deleteMany({ where: { scholarshipId: id } });
+  await tx.scholarshipState.deleteMany({ where: { scholarshipId: id } });
+  await tx.scholarshipCourse.createMany({ data: [...new Set<string>(eligibility.courses ?? [])].map((courseId, position) => ({ scholarshipId: id, courseId, position })) });
+  await tx.scholarshipState.createMany({ data: [...new Set<string>(eligibility.states ?? [])].map((locationId, position) => ({ scholarshipId: id, locationId, position })) });
 }
 
 export async function createScholarship(input: Record<string, unknown>, req: Request) {
   await assertRefs(input);
   try {
-    const s = await ScholarshipModel.create({ ...input, status: 'draft', isSample: false });
-    await audit(actorFrom(req), 'scholarship.created', { type: 'scholarship', id: String(s._id) }, req, { slug: input.slug });
-    return toAdmin(s.toObject() as Lean);
+    const s = await runAtomically(async (tx) => {
+      const created = await tx.scholarship.create({ data: { ...scholarshipColumns(input), status: 'draft', isSample: false } });
+      await replaceEligibilityLists(tx, created.id, (input as ScholarshipForm).eligibility);
+      return created;
+    });
+    await audit(actorFrom(req), 'scholarship.created', { type: 'scholarship', id: s.id }, req, { slug: input.slug });
+    return adminScholarship(s.id);
   } catch (err) {
     if (isDuplicate(err)) throw new ApiError(409, 'SLUG_IN_USE', 'A scholarship with this slug already exists');
     throw err;
@@ -291,25 +330,27 @@ export async function createScholarship(input: Record<string, unknown>, req: Req
 
 export async function updateScholarship(id: string, patch: Record<string, unknown>, req: Request) {
   await assertRefs(patch);
-  const set: Record<string, unknown> = { ...patch };
+  if (!isObjectId(id) || !(await prisma.scholarship.findUnique({ where: { id }, select: { id: true } }))) throw ApiError.notFound('Scholarship not found');
   // Nested objects are replaced as a whole only when sent.
-  let s;
   try {
-    s = await ScholarshipModel.findByIdAndUpdate(id, { $set: set }, { new: true, runValidators: true }).lean();
+    await runAtomically(async (tx) => {
+      await tx.scholarship.update({ where: { id }, data: scholarshipColumns(patch) as Prisma.ScholarshipUncheckedUpdateInput });
+      await replaceEligibilityLists(tx, id, (patch as ScholarshipForm).eligibility);
+    });
   } catch (err) {
     if (isDuplicate(err)) throw new ApiError(409, 'SLUG_IN_USE', 'A scholarship with this slug already exists');
     throw err;
   }
-  if (!s) throw ApiError.notFound('Scholarship not found');
   await audit(actorFrom(req), 'scholarship.updated', { type: 'scholarship', id }, req, { fields: Object.keys(patch) });
-  return toAdmin(s as Lean);
+  return adminScholarship(id);
 }
 
 // Publishing needs a verification date; government schemes need their official page; college scholarships a college;
 // percentage and fixed benefits a value.
 export async function setScholarshipStatus(id: string, action: 'publish' | 'archive' | 'restore', req: Request) {
-  const s = (await ScholarshipModel.findById(id).lean()) as Lean | null;
-  if (!s) throw ApiError.notFound('Scholarship not found');
+  const row = isObjectId(id) ? await prisma.scholarship.findUnique({ where: { id } }) : null;
+  if (!row) throw ApiError.notFound('Scholarship not found');
+  const s = S([row])[0]!;
   if (action === 'publish') {
     const missing: Array<{ field: string; message: string }> = [];
     if (!s.lastVerifiedAt) missing.push({ field: 'lastVerifiedAt', message: 'Add the date the details were verified' });
@@ -319,7 +360,7 @@ export async function setScholarshipStatus(id: string, action: 'publish' | 'arch
     if (missing.length) throw new ApiError(422, 'NOT_READY', 'Complete the details before publishing', missing);
   }
   const status = { publish: 'published', archive: 'archived', restore: 'draft' }[action];
-  await ScholarshipModel.updateOne({ _id: id }, { $set: { status } });
+  await prisma.scholarship.update({ where: { id }, data: { status } });
   await audit(actorFrom(req), `scholarship.${action === 'restore' ? 'restored' : `${action}ed`}`, { type: 'scholarship', id }, req);
   return adminScholarship(id);
 }
@@ -331,34 +372,43 @@ function toAdminApplication(a: Lean) {
 }
 
 export async function adminScholarshipApplications(q: { status?: string; scholarship?: string; q?: string; page: number; limit: number }) {
-  const filter: Record<string, unknown> = {};
-  if (q.status) filter.status = q.status;
-  if (q.scholarship) filter.scholarship = oid(q.scholarship);
+  const parts: Prisma.Sql[] = [Prisma.sql`TRUE`];
+  if (q.status) parts.push(Prisma.sql`a.status = ${q.status}`);
+  if (q.scholarship) parts.push(Prisma.sql`a."scholarshipId" = ${q.scholarship}`);
   if (q.q) {
-    const rx = new RegExp(escapeRegex(q.q), 'i');
-    filter.$or = [{ reference: rx }, { 'studentSnapshot.name': rx }, { 'studentSnapshot.email': rx }, { scholarshipName: rx }];
+    const like = `%${q.q.replace(/[\\%_]/g, '\\$&')}%`;
+    parts.push(Prisma.sql`(a.reference ILIKE ${like} OR a."studentSnapshot"->>'name' ILIKE ${like} OR a."studentSnapshot"->>'email' ILIKE ${like} OR a."scholarshipName" ILIKE ${like})`);
   }
-  const [items, total] = await Promise.all([ScholarshipApplicationModel.find(filter).sort({ createdAt: -1 }).skip((q.page - 1) * q.limit).limit(q.limit).lean(), ScholarshipApplicationModel.countDocuments(filter)]);
-  return { items: (items as Lean[]).map(toAdminApplication), meta: pageMeta(q.page, q.limit, total) };
+  const where = Prisma.join(parts, ' AND ');
+  const [pageIds, [{ n: total }]] = await Promise.all([
+    prisma.$queryRaw<Array<{ id: string }>>`SELECT a.id FROM scholarship_applications a WHERE ${where} ORDER BY a."createdAt" DESC, a.id DESC OFFSET ${(q.page - 1) * q.limit} LIMIT ${q.limit}`,
+    prisma.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM scholarship_applications a WHERE ${where}`,
+  ]);
+  const rows = new Map((await prisma.scholarshipApplication.findMany({ where: { id: { in: pageIds.map((r) => r.id) } } })).map((a) => [a.id, a]));
+  return { items: pageIds.map((r) => toAdminApplication(A(rows.get(r.id)!))), meta: pageMeta(q.page, q.limit, total) };
 }
 
 export async function adminScholarshipApplication(id: string) {
-  const a = (await ScholarshipApplicationModel.findById(id).lean()) as Lean | null;
+  const a = isObjectId(id) ? await prisma.scholarshipApplication.findUnique({ where: { id } }) : null;
   if (!a) throw ApiError.notFound('Application not found');
-  return toAdminApplication(a);
+  return toAdminApplication(A(a));
 }
 
-async function transition(id: string, to: string, from: string[], req: Request, set: Record<string, unknown>, note: string) {
-  const a = (await ScholarshipApplicationModel.findById(id).lean()) as Lean | null;
+// Moves an application on, only if its status is still the one read, and appends the step to its history.
+// Runs inside the caller's transaction, so the status, the history and the other changes are saved together.
+async function moveApplication(tx: Prisma.TransactionClient, id: string, from: string, to: string, entry: { by: string; byName: string; note: string }, data: Record<string, unknown>) {
+  const step = JSON.stringify([{ from, to, by: entry.by, byName: entry.byName, note: entry.note, at: new Date().toISOString() }]);
+  const r = await tx.$executeRaw`UPDATE scholarship_applications SET history = history || ${step}::jsonb, status = ${to}, "updatedAt" = now() WHERE id = ${id} AND status = ${from}`;
+  if (r !== 1) throw new ApiError(409, 'STATUS_CHANGED', 'This application was just updated. Reload and try again.');
+  const updated = Object.keys(data).length ? await tx.scholarshipApplication.update({ where: { id }, data: data as Prisma.ScholarshipApplicationUncheckedUpdateInput }) : await tx.scholarshipApplication.findUnique({ where: { id } });
+  return A(updated!);
+}
+
+async function transition(id: string, to: string, from: string[], req: Request, set: Record<string, unknown>, note: string): Promise<Lean> {
+  const a = isObjectId(id) ? await prisma.scholarshipApplication.findUnique({ where: { id } }) : null;
   if (!a) throw ApiError.notFound('Application not found');
   if (!from.includes(a.status)) throw new ApiError(409, 'INVALID_TRANSITION', `This application is ${STATUS_LABELS[a.status]?.toLowerCase()} and cannot be moved to ${STATUS_LABELS[to]?.toLowerCase()}`);
-  const updated = await ScholarshipApplicationModel.findOneAndUpdate(
-    { _id: id, status: a.status },
-    { $set: { status: to, ...set }, $push: { history: { from: a.status, to, by: req.user!.id, byName: req.user!.name, note } } },
-    { new: true },
-  ).lean();
-  if (!updated) throw new ApiError(409, 'STATUS_CHANGED', 'This application was just updated. Reload and try again.');
-  return updated as Lean;
+  return runAtomically((tx) => moveApplication(tx, id, a.status, to, { by: req.user!.id, byName: req.user!.name, note }, set));
 }
 
 // Review steps (scholarships.manage): under review / documents needed, with a note for the student.
@@ -371,7 +421,7 @@ export async function reviewScholarshipApplication(id: string, input: { status: 
 
 // The award decision (scholarships.approve). The preliminary check never approves anything by itself.
 export async function decideScholarshipApplication(id: string, input: { decision: 'approved' | 'rejected'; note: string; awardMinor: number | null }, req: Request) {
-  const a = await transition(id, input.decision, ['submitted', 'under_review', 'documents_pending'], req, { decision: { awardMinor: input.decision === 'approved' ? input.awardMinor : null, note: input.note, by: oid(req.user!.id), at: new Date() } }, input.note);
+  const a = await transition(id, input.decision, ['submitted', 'under_review', 'documents_pending'], req, { decisionAwardMinor: input.decision === 'approved' ? input.awardMinor : null, decisionNote: input.note, decisionById: req.user!.id, decisionAt: new Date() }, input.note);
   await audit(actorFrom(req), `scholarship.application_${input.decision}`, { type: 'scholarship_application', id }, req, { awardMinor: input.awardMinor });
   await safeEmail({ to: a.studentSnapshot.email, template: 'scholarship_decision', params: { reference: a.reference, name: a.studentSnapshot.name, scholarship: a.scholarshipName, decision: input.decision, note: input.note, link: frontendLink('/student/scholarships') }, dedupeKey: `sch-dec:${id}` });
   return toAdminApplication(a);
@@ -380,10 +430,10 @@ export async function decideScholarshipApplication(id: string, input: { decision
 // ---- Dashboard ----
 
 export async function scholarshipCounts(f: { from?: Date; to?: Date; scholarshipStatus?: string } = {}) {
-  const range = f.from || f.to ? { createdAt: { ...(f.from && { $gte: f.from }), ...(f.to && { $lte: f.to }) } } : {};
-  const count = (status: string | string[]) => (f.scholarshipStatus && ![status].flat().includes(f.scholarshipStatus) ? Promise.resolve(0) : ScholarshipApplicationModel.countDocuments({ ...range, status: f.scholarshipStatus ?? (Array.isArray(status) ? { $in: status } : status) }));
+  const range = f.from || f.to ? { createdAt: { ...(f.from && { gte: f.from }), ...(f.to && { lte: f.to }) } } : {};
+  const count = (status: string | string[]) => (f.scholarshipStatus && ![status].flat().includes(f.scholarshipStatus) ? Promise.resolve(0) : prisma.scholarshipApplication.count({ where: { ...range, status: f.scholarshipStatus ?? (Array.isArray(status) ? { in: status } : status) } }));
   const [published, submitted, underReview, approved, rejected] = await Promise.all([
-    ScholarshipModel.countDocuments({ status: 'published' }),
+    prisma.scholarship.count({ where: { status: 'published' } }),
     count('submitted'),
     count(['under_review', 'documents_pending']),
     count('approved'),

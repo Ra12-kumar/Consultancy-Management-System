@@ -1,12 +1,12 @@
 import type { Request } from 'express';
-import { runAtomically } from '../config/database.js';
-import { CollegeCourseModel } from '../models/CollegeCourse.js';
-import { CollegeFeeModel } from '../models/CollegeFee.js';
+import { isUniqueViolation, prisma, runAtomically, type Prisma } from '../config/database.js';
 import { ApiError } from '../utils/ApiError.js';
 import type { FeeInputBody } from '../validators/catalog.validators.js';
 import { actorFrom, audit } from './audit.service.js';
 import { refreshCollegeSummary, setDraftFeeRecalculator } from './catalog.service.js';
 import { calculateFee, storedTotals, type FeeInput } from './feeCalculator.js';
+import { asJson, legacyFee } from './legacy.js';
+import { isObjectId } from '../utils/ids.js';
 
 type Lean = Record<string, unknown> & { _id: unknown };
 
@@ -54,21 +54,35 @@ export function toFee(f: Lean) {
 }
 
 async function offeringOr404(id: string) {
-  const o = await CollegeCourseModel.findById(id).lean();
+  const o = isObjectId(id) ? await prisma.collegeCourse.findUnique({ where: { id } }) : null;
   if (!o) throw ApiError.notFound('Course offering not found');
   return o;
 }
 
-async function nextVersion(offeringId: unknown, academicYear: string, intake: string) {
-  const last = await CollegeFeeModel.findOne({ collegeCourse: offeringId, academicYear, intake }).sort({ version: -1 }).select('version').lean();
+async function nextVersion(offeringId: string, academicYear: string, intake: string) {
+  const last = await prisma.collegeFee.findFirst({ where: { collegeCourseId: offeringId, academicYear, intake }, orderBy: { version: 'desc' }, select: { version: true } });
   return (last?.version ?? 0) + 1;
 }
 
-// Every version for an offering, newest first (the fee history).
+// The fee form's fields as columns (discount and components are JSON).
+const columns = (input: FeeInputBody) => ({
+  academicYear: input.academicYear,
+  intake: input.intake,
+  components: input.components as Prisma.InputJsonValue,
+  consultancyServiceChargeMinor: input.consultancyServiceChargeMinor,
+  discount: asJson(input.discount ?? null),
+  paymentSchedule: input.paymentSchedule,
+  notes: input.notes,
+  effectiveFrom: input.effectiveFrom,
+  lastVerifiedAt: input.lastVerifiedAt,
+  sourceRef: input.sourceRef,
+});
+const view = (f: Parameters<typeof legacyFee>[0]) => toFee(legacyFee(f) as unknown as Lean);
+
 export async function listFees(offeringId: string) {
   await offeringOr404(offeringId);
-  const fees = await CollegeFeeModel.find({ collegeCourse: offeringId }).sort({ academicYear: -1, intake: 1, version: -1 }).lean();
-  return (fees as Lean[]).map(toFee);
+  const fees = await prisma.collegeFee.findMany({ where: { collegeCourseId: offeringId }, orderBy: [{ academicYear: 'desc' }, { intake: 'asc' }, { version: 'desc' }, { id: 'asc' }] });
+  return fees.map(view);
 }
 
 export function previewFee(input: FeeInput) {
@@ -78,94 +92,84 @@ export function previewFee(input: FeeInput) {
 export async function createFeeDraft(offeringId: string, input: FeeInputBody, req: Request) {
   const o = await offeringOr404(offeringId);
   const b = breakdownOf({ ...input, durationMonths: o.durationMonths });
-  const fee = await CollegeFeeModel.create({
-    ...input,
-    collegeCourse: o._id,
-    college: o.college,
-    course: o.course,
-    durationMonths: o.durationMonths,
-    ...storedTotals(b),
-    status: 'draft',
-    version: await nextVersion(o._id, input.academicYear, input.intake),
-    createdBy: req.user!.id,
+  const fee = await prisma.collegeFee.create({
+    data: {
+      ...columns(input),
+      collegeCourseId: o.id,
+      collegeId: o.collegeId,
+      courseId: o.courseId,
+      durationMonths: o.durationMonths,
+      ...storedTotals(b),
+      status: 'draft',
+      version: await nextVersion(o.id, input.academicYear, input.intake),
+      createdById: req.user!.id,
+    },
   });
-  await audit(actorFrom(req), 'pricing.fee_draft_created', { type: 'fee', id: String(fee._id) }, req, { offering: offeringId, academicYear: input.academicYear, officialTotalMinor: b.officialTotalMinor });
-  return toFee(fee.toObject() as Lean);
+  await audit(actorFrom(req), 'pricing.fee_draft_created', { type: 'fee', id: fee.id }, req, { offering: offeringId, academicYear: input.academicYear, officialTotalMinor: b.officialTotalMinor });
+  return view(fee);
 }
 
-// Only drafts can be edited. Published fees are immutable: publish a new version instead.
 export async function updateFeeDraft(id: string, input: FeeInputBody, req: Request) {
-  const fee = await CollegeFeeModel.findById(id).lean();
+  const fee = isObjectId(id) ? await prisma.collegeFee.findUnique({ where: { id } }) : null;
   if (!fee) throw ApiError.notFound('Fee not found');
   if (fee.status !== 'draft') throw new ApiError(409, 'FEE_LOCKED', 'Published fees cannot be changed. Create a new draft version instead.');
-  const o = await offeringOr404(String(fee.collegeCourse));
+  const o = await offeringOr404(fee.collegeCourseId);
   const b = breakdownOf({ ...input, durationMonths: o.durationMonths });
   const moved = input.academicYear !== fee.academicYear || input.intake !== fee.intake;
-  const updated = await CollegeFeeModel.findOneAndUpdate(
-    { _id: id, status: 'draft' },
-    { $set: { ...input, durationMonths: o.durationMonths, ...storedTotals(b), ...(moved && { version: await nextVersion(o._id, input.academicYear, input.intake) }) } },
-    { new: true, runValidators: true },
-  ).lean();
-  if (!updated) throw new ApiError(409, 'FEE_LOCKED', 'This fee was published or archived meanwhile. Reload and try again.');
+  const r = await prisma.collegeFee.updateMany({
+    where: { id, status: 'draft' },
+    data: { ...columns(input), durationMonths: o.durationMonths, ...storedTotals(b), ...(moved && { version: await nextVersion(o.id, input.academicYear, input.intake) }) },
+  });
+  if (r.count !== 1) throw new ApiError(409, 'FEE_LOCKED', 'This fee was published or archived meanwhile. Reload and try again.');
   await audit(actorFrom(req), 'pricing.fee_draft_updated', { type: 'fee', id }, req, { officialTotalMinor: b.officialTotalMinor });
-  return toFee(updated as Lean);
+  return view((await prisma.collegeFee.findUnique({ where: { id } }))!);
 }
 
-// Publishes a draft: the currently published version for the same offering, year and intake becomes
-// `superseded` (kept as history). A unique partial index guarantees at most one published version.
+// Publishing supersedes the previous published version in the same transaction: there is always exactly one
+// published fee per offering, year and intake (also enforced by a partial unique index).
 export async function publishFee(id: string, req: Request) {
-  const fee = await CollegeFeeModel.findById(id).lean();
+  const fee = isObjectId(id) ? await prisma.collegeFee.findUnique({ where: { id } }) : null;
   if (!fee) throw ApiError.notFound('Fee not found');
   if (fee.status !== 'draft') throw new ApiError(409, 'FEE_LOCKED', 'Only a draft can be published');
   const missing = [!fee.sourceRef && 'sourceRef', !fee.lastVerifiedAt && 'lastVerifiedAt'].filter(Boolean) as string[];
   if (missing.length) throw new ApiError(422, 'NOT_READY', 'Add the official source and the date the fees were verified before publishing', missing.map((field) => ({ field, message: 'Required before publishing' })));
-  const o = await offeringOr404(String(fee.collegeCourse));
-  const b = breakdownOf({ ...feeInput(fee as Lean), durationMonths: o.durationMonths });
+  const o = await offeringOr404(fee.collegeCourseId);
+  const b = breakdownOf({ ...feeInput(legacyFee(fee) as unknown as Lean), durationMonths: o.durationMonths });
 
-  const scope = { collegeCourse: fee.collegeCourse, academicYear: fee.academicYear, intake: fee.intake };
-  const { previous, published } = await runAtomically(async (session) => {
-    const previous = await CollegeFeeModel.findOneAndUpdate({ ...scope, status: 'published' }, { $set: { status: 'superseded' } }, { new: true, session }).lean();
-    let published;
-    try {
-      published = await CollegeFeeModel.findOneAndUpdate(
-        { _id: id, status: 'draft' },
-        { $set: { status: 'published', publishedBy: req.user!.id, publishedAt: new Date(), durationMonths: o.durationMonths, ...storedTotals(b) } },
-        { new: true, session },
-      ).lean();
-    } catch (err) {
-      // Someone else published for the same scope at the same moment: keep theirs.
-      if ((err as { code?: number }).code === 11000) throw new ApiError(409, 'CONFLICT', 'Another version was published at the same time. Reload and try again.');
-      throw err;
-    }
-    if (!published) {
-      // The draft changed state meanwhile: keep the previous version. A transaction rolls back by itself.
-      if (previous && !session) await CollegeFeeModel.updateOne({ _id: previous._id, status: 'superseded' }, { $set: { status: 'published' } });
-      throw new ApiError(409, 'FEE_LOCKED', 'This draft was published or archived meanwhile. Reload and try again.');
-    }
-    return { previous, published };
-  });
-  await refreshCollegeSummary(fee.college);
-  await audit(actorFrom(req), 'pricing.fee_published', { type: 'fee', id }, req, { offering: String(fee.collegeCourse), academicYear: fee.academicYear, version: fee.version, supersedes: previous ? String(previous._id) : null, officialTotalMinor: b.officialTotalMinor });
-  return toFee(published as Lean);
+  const scope = { collegeCourseId: fee.collegeCourseId, academicYear: fee.academicYear, intake: fee.intake };
+  let result: { previous: { id: string } | null; published: Awaited<ReturnType<typeof prisma.collegeFee.findUnique>> };
+  try {
+    result = await runAtomically(async (tx) => {
+      const previous = await tx.collegeFee.findFirst({ where: { ...scope, status: 'published' }, select: { id: true } });
+      if (previous) await tx.collegeFee.update({ where: { id: previous.id }, data: { status: 'superseded' } });
+      const r = await tx.collegeFee.updateMany({ where: { id, status: 'draft' }, data: { status: 'published', publishedById: req.user!.id, publishedAt: new Date(), durationMonths: o.durationMonths, ...storedTotals(b) } });
+      // Throwing rolls the whole transaction back, so the previous version stays published.
+      if (r.count !== 1) throw new ApiError(409, 'FEE_LOCKED', 'This draft was published or archived meanwhile. Reload and try again.');
+      return { previous, published: await tx.collegeFee.findUnique({ where: { id } }) };
+    });
+  } catch (err) {
+    if (isUniqueViolation(err)) throw new ApiError(409, 'CONFLICT', 'Another version was published at the same time. Reload and try again.');
+    throw err;
+  }
+  await refreshCollegeSummary(fee.collegeId);
+  await audit(actorFrom(req), 'pricing.fee_published', { type: 'fee', id }, req, { offering: fee.collegeCourseId, academicYear: fee.academicYear, version: fee.version, supersedes: result.previous?.id ?? null, officialTotalMinor: b.officialTotalMinor });
+  return view(result.published!);
 }
 
 export async function archiveFee(id: string, req: Request) {
-  const fee = await CollegeFeeModel.findOneAndUpdate({ _id: id, status: { $in: ['draft', 'published'] } }, { $set: { status: 'archived' } }).lean();
-  if (!fee) {
-    if (!(await CollegeFeeModel.exists({ _id: id }))) throw ApiError.notFound('Fee not found');
-    throw new ApiError(409, 'FEE_LOCKED', 'Only a draft or the published version can be archived');
-  }
-  if (fee.status === 'published') await refreshCollegeSummary(fee.college);
+  const fee = isObjectId(id) ? await prisma.collegeFee.findUnique({ where: { id } }) : null;
+  if (!fee) throw ApiError.notFound('Fee not found');
+  const r = await prisma.collegeFee.updateMany({ where: { id, status: fee.status, AND: { status: { in: ['draft', 'published'] } } }, data: { status: 'archived' } });
+  if (r.count !== 1) throw new ApiError(409, 'FEE_LOCKED', 'Only a draft or the published version can be archived');
+  if (fee.status === 'published') await refreshCollegeSummary(fee.collegeId);
   await audit(actorFrom(req), 'pricing.fee_archived', { type: 'fee', id }, req, { from: fee.status });
-  const after = await CollegeFeeModel.findById(id).lean();
-  return toFee(after as Lean);
+  return view((await prisma.collegeFee.findUnique({ where: { id } }))!);
 }
 
-// Drafts follow an offering's new duration; published and superseded versions keep what was published.
 setDraftFeeRecalculator(async (offeringId, durationMonths) => {
-  const drafts = await CollegeFeeModel.find({ collegeCourse: offeringId, status: 'draft' }).lean();
+  const drafts = await prisma.collegeFee.findMany({ where: { collegeCourseId: String(offeringId), status: 'draft' } });
   for (const d of drafts) {
-    const b = breakdownOf({ ...feeInput(d as Lean), durationMonths });
-    await CollegeFeeModel.updateOne({ _id: d._id, status: 'draft' }, { $set: { durationMonths, ...storedTotals(b) } });
+    const b = breakdownOf({ ...feeInput(legacyFee(d) as unknown as Lean), durationMonths });
+    await prisma.collegeFee.updateMany({ where: { id: d.id, status: 'draft' }, data: { durationMonths, ...storedTotals(b) } });
   }
 });
