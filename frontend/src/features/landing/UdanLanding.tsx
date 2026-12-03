@@ -93,9 +93,8 @@ function Intro({ label, title, children, light = false, id }: { label: string; t
 
 function Brand({ light = false }: { light?: boolean }) {
   return (
-    <span className="flex items-center gap-2.5">
-      <img src={`/udan/${light ? "flight-mark-light" : "flight-mark"}.svg`} alt="" width={35} height={34} />
-      <span className={`font-[family-name:var(--font-udan-sans)] text-[32px] font-bold tracking-[-1.3px] ${light ? "text-white" : "text-[#10283f]"}`}>udaan</span>
+    <span className="flex items-center">
+      <img src="/udan/udpath-logo.png" alt="UDPATH Education Consultancy" width={1536} height={1024} className="h-16 w-auto rounded-lg" />
     </span>
   );
 }

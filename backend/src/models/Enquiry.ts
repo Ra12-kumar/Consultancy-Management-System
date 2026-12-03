@@ -63,6 +63,9 @@ const enquirySchema = new mongoose.Schema(
       qualification: { type: String, default: null },
       percentage: { type: Number, default: null },
       passingYear: { type: Number, default: null },
+      // Admission enquiry form: a CGPA is kept as given (never converted to a percentage), with its scale.
+      cgpa: { type: Number, default: null },
+      cgpaScale: { type: Number, default: null },
       entranceExams: { type: [{ _id: false, name: String, score: String, year: Number }], default: [] },
       // Class 10, Class 12 and graduation percentages from the profile at submission (null when not given).
       marks: {
@@ -82,6 +85,8 @@ const enquirySchema = new mongoose.Schema(
       scholarship: { type: Boolean, default: false },
       admissionYear: { type: Number, min: 2020, max: 2100, required: true },
       intake: { type: String, trim: true, maxlength: 40, default: '' },
+      // Preferred country to study in (admission enquiry form).
+      country: { type: String, trim: true, maxlength: 60, default: '' },
       entranceExamNotes: { type: String, trim: true, maxlength: 500, default: '' },
       counsellingRequest: { type: String, trim: true, maxlength: 2000, default: '' },
     },

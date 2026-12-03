@@ -10,6 +10,7 @@ import { useAuth } from "@/features/auth/AuthProvider";
 import { SampleBadge } from "@/features/catalog/CatalogUi";
 import { LoadState, PageTitle, Pager, fmtDate } from "@/features/admin/shared";
 import { useApiData } from "@/hooks/useApiData";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { CATEGORIES, COLLEGE_TYPES, COURSE_LEVELS, OWNERSHIP, durationLabel, formatLakh, slugify } from "@/lib/format";
 import { api, apiGet, apiPatch, apiPost, apiDelete, fieldErrors } from "@/services/api";
 import type { PageMeta } from "@/types/api";
@@ -42,7 +43,8 @@ export function AdminColleges() {
   const router = useRouter();
   const canEdit = usePermission("catalog.manage");
   const [filters, setFilters] = useState({ q: "", status: "", sample: "", page: 1 });
-  const qs = new URLSearchParams(Object.entries(filters).filter(([, v]) => v !== "" && v !== 1).map(([k, v]) => [k, String(v)]));
+  const search = useDebouncedValue(filters.q);
+  const qs = new URLSearchParams(Object.entries({ ...filters, q: search }).filter(([, v]) => v !== "" && v !== 1).map(([k, v]) => [k, String(v)]));
   const list = useApiData(async (signal) => {
     const { data, meta } = await api<AdminCollege[]>("GET", `/admin/colleges?${qs}`, { signal });
     return { items: data, meta: meta as PageMeta };

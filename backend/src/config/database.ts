@@ -24,7 +24,7 @@ export async function connectDatabase(uri: string = env.MONGODB_URI, { attempts 
   addListeners();
   for (let attempt = 1; ; attempt += 1) {
     try {
-      await mongoose.connect(uri, { serverSelectionTimeoutMS: 5000, autoIndex: !env.isProduction });
+      await mongoose.connect(uri, { serverSelectionTimeoutMS: 5000, maxPoolSize: env.MONGODB_MAX_POOL_SIZE, autoIndex: !env.isProduction });
       logger.info({ database: mongoose.connection.name }, 'MongoDB connected');
       return mongoose.connection;
     } catch (err) {
@@ -36,6 +36,18 @@ export async function connectDatabase(uri: string = env.MONGODB_URI, { attempts 
       await wait(delayMs);
     }
   }
+}
+
+// Runs related writes in one transaction when MongoDB supports it (a replica set, such as Atlas, or a sharded
+// cluster). A standalone server cannot, so `work` then receives no session and must undo partial writes itself.
+export async function runAtomically<T>(work: (session: mongoose.ClientSession | undefined) => Promise<T>): Promise<T> {
+  const hello = await mongoose.connection.db!.admin().command({ hello: 1 });
+  if (!hello.setName && hello.msg !== 'isdbgrid') return work(undefined);
+  let result!: T;
+  await mongoose.connection.transaction(async (session) => {
+    result = await work(session);
+  });
+  return result;
 }
 
 export async function disconnectDatabase() {

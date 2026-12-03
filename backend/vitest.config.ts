@@ -9,6 +9,7 @@ export default defineConfig({
       MONGODB_URI: process.env.MONGODB_URI_TEST ?? 'mongodb://127.0.0.1:27017/education_consultancy_test',
       SESSION_SECRET: 'test-session-secret-that-is-long-enough-0123456789',
       LOG_LEVEL: 'silent',
+      METRICS_TOKEN: 'test-metrics-token-0123456789abcdef',
       FRONTEND_URL: 'http://localhost:3000',
       CORS_ORIGINS: 'http://localhost:3000',
       // Real emails are never sent by tests (a stub transport captures them).

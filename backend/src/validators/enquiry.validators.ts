@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { APPLICATION_STATUSES, EVIDENCE_TYPES } from '../models/Admission.js';
 import { APPOINTMENT_MODES, APPOINTMENT_STATUSES } from '../models/Appointment.js';
 import { CALLBACK_KINDS, CALLBACK_TIMES, DOCUMENT_STATUSES, ENQUIRY_STATUSES, INSTITUTION_TYPES, LEAD_SOURCES } from '../models/Enquiry.js';
+import { QUALIFICATIONS } from '../models/StudentProfile.js';
 import { objectIdSchema, pagination } from './common.js';
 
 const text = (max: number) => z.string().trim().max(max);
@@ -39,8 +40,25 @@ export const createEnquiryBody = z
     source: z.enum(LEAD_SOURCES).default('direct'),
     campaign: z.string().trim().regex(/^[A-Za-z0-9 _.-]{0,60}$/, 'Invalid campaign name').default(''),
     callbackTime: z.enum(CALLBACK_TIMES).default('any'),
+    // Admission enquiry form (all optional, so older clients keep working). Name, email, mobile and the student
+    // are never accepted here: they always come from the signed-in account.
+    qualification: z.enum(QUALIFICATIONS).optional(),
+    passingYear: z.number().int().min(1980).max(thisYear() + 1).optional(),
+    scoreType: z.enum(['percentage', 'cgpa']).optional(),
+    score: z.number().min(0).max(100).optional(),
+    cgpaScale: z.union([z.literal(4), z.literal(5), z.literal(10)]).optional(),
+    country: text(60).optional(),
+    city: text(80).optional(),
+    state: text(80).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((v, ctx) => {
+    if (v.score === undefined) return;
+    if (v.scoreType === 'cgpa') {
+      if (!v.cgpaScale) ctx.addIssue({ code: 'custom', path: ['cgpaScale'], message: 'Choose the CGPA scale' });
+      else if (v.score > v.cgpaScale) ctx.addIssue({ code: 'custom', path: ['score'], message: `CGPA must be between 0 and ${v.cgpaScale}` });
+    }
+  });
 export type CreateEnquiryInput = z.infer<typeof createEnquiryBody>;
 
 export const messageBody = z.object({ body: text(2000).min(1, 'Write a message') }).strict();

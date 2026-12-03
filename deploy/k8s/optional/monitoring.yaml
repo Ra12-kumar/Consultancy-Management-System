@@ -1,0 +1,67 @@
+# Prometheus scraping and alert rules for the API. Requires the Prometheus Operator (kube-prometheus-stack) and a
+# Secret "metrics-token" holding the same value as METRICS_TOKEN in api-secrets:
+#   kubectl -n education-consultancy create secret generic metrics-token --from-literal=token="$METRICS_TOKEN"
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: api
+  labels: { app.kubernetes.io/part-of: education-consultancy }
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: api }
+  endpoints:
+    - port: http
+      path: /api/metrics
+      interval: 30s
+      authorization:
+        type: Bearer
+        credentials: { name: metrics-token, key: token }
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: api-alerts
+  labels: { app.kubernetes.io/part-of: education-consultancy }
+spec:
+  groups:
+    - name: education-consultancy-api
+      rules:
+        - alert: ApiDown
+          expr: sum(up{job="api", namespace="education-consultancy"}) == 0
+          for: 2m
+          labels: { severity: critical }
+          annotations: { summary: "No API pod is being scraped", description: "Check the api Deployment, the metrics-token Secret and the readiness probe." }
+        - alert: ApiHighErrorRate
+          expr: |
+            sum(rate(http_requests_total{namespace="education-consultancy", status=~"5.."}[5m]))
+              / clamp_min(sum(rate(http_requests_total{namespace="education-consultancy"}[5m])), 0.1) > 0.05
+          for: 10m
+          labels: { severity: critical }
+          annotations: { summary: "More than 5% of API requests fail with a 5xx", description: "Look at the structured logs (match the requestId from the error response) and the error tracker." }
+        - alert: ApiSlowRequests
+          expr: |
+            histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{namespace="education-consultancy"}[5m]))) > 1.5
+          for: 10m
+          labels: { severity: warning }
+          annotations: { summary: "95th percentile API latency is above 1.5 s" }
+        - alert: MongoDbUnreachable
+          expr: min(dependency_up{name="mongodb", namespace="education-consultancy"}) == 0
+          for: 2m
+          labels: { severity: critical }
+          annotations: { summary: "An API pod cannot reach MongoDB", description: "Pods stop receiving traffic (readiness 503). Check Atlas status and the IP access list." }
+        - alert: RedisUnreachable
+          expr: min(dependency_up{name="redis", namespace="education-consultancy"}) == 0
+          for: 10m
+          labels: { severity: warning }
+          annotations: { summary: "Redis is down", description: "The API still works, but without cache and with per-pod rate limits." }
+        - alert: ApiPodRestarting
+          expr: increase(kube_pod_container_status_restarts_total{namespace="education-consultancy", container="api"}[30m]) > 2
+          labels: { severity: warning }
+          annotations: { summary: "An API pod restarted more than twice in 30 minutes" }
+        - alert: ApiMemoryNearLimit
+          expr: |
+            max by (pod) (container_memory_working_set_bytes{namespace="education-consultancy", container="api"})
+              / max by (pod) (kube_pod_container_resource_limits{namespace="education-consultancy", container="api", resource="memory"}) > 0.9
+          for: 10m
+          labels: { severity: warning }
+          annotations: { summary: "An API pod uses over 90% of its memory limit" }

@@ -35,15 +35,19 @@ describe('registration', () => {
   it('one email, one account: case and spaces are normalised, repeats and parallel requests create nothing more', async () => {
     expect((await client().post('/api/auth/register', body('Kiran.Rao@Example.com'))).status).toBe(201);
     const again = await client().post('/api/auth/register', body('  kiran.rao@EXAMPLE.COM '));
-    expect(again.status).toBe(201); // same answer as a new email, so nobody can probe which emails have accounts
+    expect(again.status).toBe(409);
+    expect(again.body.error.code).toBe('EMAIL_EXISTS');
+    expect(again.body.error.message).toMatch(/already registered/i);
+    expect(again.body.error.details).toEqual([expect.objectContaining({ field: 'email' })]);
     const parallel = await Promise.all(Array.from({ length: 5 }, () => client().post('/api/auth/register', body('asha@example.com'))));
-    expect(parallel.every((r) => r.status === 201)).toBe(true);
+    expect(parallel.filter((r) => r.status === 201)).toHaveLength(1); // exactly one wins, the rest are told the email is taken
+    expect(parallel.filter((r) => r.status === 409)).toHaveLength(4);
     expect(await UserModel.countDocuments({ email: 'kiran.rao@example.com' })).toBe(1);
     expect(await UserModel.countDocuments({ email: 'asha@example.com' })).toBe(1);
-    // The owner is told by email that someone tried to register again.
+    // A repeat registration sends the owner no email (only the two sign-up verification codes go out).
     const { processEmailQueue } = await import('../src/services/emailWorker.js');
     await processEmailQueue();
-    expect(outbox.some((m) => m.to === 'kiran.rao@example.com' && /already have an account|already registered/i.test(m.text))).toBe(true);
+    expect(outbox.some((m) => /already have an account|already registered/i.test(m.text))).toBe(false);
     // The database enforces it too, whatever the code does.
     const idx = await UserModel.collection.indexes();
     expect(idx.find((i) => i.name === 'user_email_unique')).toMatchObject({ unique: true, key: { email: 1 } });

@@ -10,8 +10,10 @@ import { startEmailWorker, stopEmailWorker } from './services/emailWorker.js';
 import { loadTemplateOverrides } from './services/settings.service.js';
 import { explorerColleges } from './services/collegeExplorer.service.js';
 import { scheduleWebsiteChecks } from './services/websiteHealth.service.js';
+import { flushErrorTracking, initErrorTracking } from './utils/errorTracking.js';
 import { logger } from './utils/logger.js';
 
+initErrorTracking();
 let server: Server | null = null;
 let stopping: Promise<void> | null = null;
 
@@ -25,6 +27,7 @@ function shutdown(reason: string, exitCode = 0) {
     stopEmailWorker();
     stopAppointmentReminders();
     if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
+    await flushErrorTracking();
     await disconnectRedis();
     await disconnectDatabase().catch((err: Error) => logger.warn({ err: { name: err.name, message: err.message } }, 'MongoDB did not close cleanly during shutdown'));
     process.exit(exitCode);

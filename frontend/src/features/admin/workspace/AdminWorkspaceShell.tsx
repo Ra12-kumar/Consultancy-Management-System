@@ -27,14 +27,8 @@ import AdminLoading from "./AdminLoading";
 function Brand() {
   return (
     <Link href={BASE} className="flex items-center gap-2.5 rounded-lg focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none" aria-label="Udaan admin dashboard">
-      <span aria-hidden="true" className="inline-flex size-9 items-center justify-center rounded-xl bg-navy text-gold ring-1 ring-gold/40">
-        <svg viewBox="0 0 24 24" className="size-5" fill="currentColor">
-          <path d="M12 3 1 9l11 6 9-4.9V17h2V9L12 3Zm-6 9.6V16c0 1.7 2.7 3 6 3s6-1.3 6-3v-3.4l-6 3.3-6-3.3Z" />
-        </svg>
-      </span>
-      <span className="leading-tight">
-        <span className="block text-[17px] font-semibold">Udaan</span>
-      </span>
+      {/* eslint-disable-next-line @next/next/no-img-element -- local logo */}
+      <img src="/udan/udpath-logo.png" alt="UDPATH Education Consultancy" width={1536} height={1024} className="h-14 w-auto rounded-lg" />
     </Link>
   );
 }

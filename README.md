@@ -46,6 +46,7 @@ Continuous integration (`.github/workflows/ci.yml`) runs lint, type checks, all 
 ## Documentation
 - `docs/setup.md`: local setup, Brevo email, first admin.
 - `docs/deployment.md`: Docker, HTTPS, production settings, backups.
+- `docs/MONITORING.md`: metrics, alerts, error tracking, database backups.
 - `docs/architecture.md`, `docs/api.md`, `docs/security.md`, `database/README.md`.
 - `docs/college-directory.md`: the college directory: data sources (AISHE), imports, coverage and known gaps.
 - `docs/acceptance.md`: the spec's acceptance criteria and how each was verified.

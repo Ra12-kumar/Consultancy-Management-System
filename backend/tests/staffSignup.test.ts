@@ -85,7 +85,8 @@ describe('three-role sign-up', () => {
     const { email } = await registerStudent();
     const code = await createInviteFromCli({ role: 'counsellor' });
     const res = await client().post('/api/auth/register', person({ accountType: 'counsellor', inviteCode: code.code, email }));
-    expect(res.status).toBe(201);
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('EMAIL_EXISTS');
     expect(await UserModel.findOne({ email }).lean()).toMatchObject({ role: 'student' });
     expect((await InviteCodeModel.findById(code.invite.id).lean())!.usedAt).toBeNull();
   });

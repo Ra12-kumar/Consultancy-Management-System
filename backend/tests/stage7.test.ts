@@ -185,6 +185,8 @@ describe('payments (consultancy service charge via Razorpay)', () => {
     expect((await send('b'.repeat(64))).status).toBe(400);
     expect((await send(sign(HOOK, body))).body.data.handled).toBe(true);
     expect((await send(sign(HOOK, body))).status).toBe(200);
+    // The versioned address verifies the same raw bytes.
+    expect((await request(app).post('/api/v1/payments/webhook').set('Content-Type', 'application/json').set('x-razorpay-signature', sign(HOOK, body)).send(body)).status).toBe(200);
     const p = await PaymentModel.findOne({ reference: ref }).lean();
     expect(p).toMatchObject({ status: 'paid', razorpayPaymentId: 'pay_hook' });
     expect(await AuditLogModel.countDocuments({ action: 'payment.paid' })).toBe(1);

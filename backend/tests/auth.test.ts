@@ -44,15 +44,20 @@ describe('registration', () => {
     expect([...new Set(bad.body.error.details.map((d: { field: string }) => d.field))].sort()).toEqual(['email', 'mobile', 'name', 'password']);
   });
 
-  it('answers a duplicate email exactly like a new one, creates no second account, and tells the owner', async () => {
+  it('refuses a duplicate email with a clear message, creates no second account and sends no email', async () => {
     const c = client();
     const first = await c.post('/api/auth/register', valid());
+    expect(first.status).toBe(201);
+    await processEmailQueue();
+    const sent = outbox.length;
     const second = await c.post('/api/auth/register', { ...valid(), name: 'Someone Else' });
-    expect(second.status).toBe(first.status);
-    expect(second.body).toEqual(first.body);
+    expect(second.status).toBe(409);
+    expect(second.body.error.code).toBe('EMAIL_EXISTS');
+    expect(second.body.error.message).toMatch(/already registered/i);
     expect(await UserModel.countDocuments({ email: 'ravi@example.com' })).toBe(1);
     await processEmailQueue();
-    expect(outbox.map((m) => m.subject)).toEqual(expect.arrayContaining([expect.stringContaining('someone tried to register')]));
+    expect(outbox).toHaveLength(sent);
+    expect(outbox.map((m) => m.subject)).not.toEqual(expect.arrayContaining([expect.stringContaining('someone tried to register')]));
   });
 });
 

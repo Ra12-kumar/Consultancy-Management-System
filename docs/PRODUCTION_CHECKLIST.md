@@ -23,7 +23,7 @@
 | 15 | Responsive at required sizes | ✅ | 51 pages × 8 widths (360–1920): 0 overflow after the fix |
 | 16 | No broken critical buttons or forms | ✅ | Playwright journeys and component tests |
 | 17 | Important workflows load-tested | ✅ | Browse, sign-in, registration, enquiry, dashboard: 0% errors up to 500 users (one laptop) |
-| 18 | Monitoring and logging operational | 🟡 | Structured logs with request ids, liveness and readiness. **External error monitoring (Sentry or similar) needs your account** |
+| 18 | Monitoring and logging operational | ✅ / 🟡 | Structured logs with request ids, liveness and readiness, token-protected Prometheus `/api/metrics`, optional Sentry, alert rules (docs/MONITORING.md). **You provide Prometheus/Alertmanager, a Sentry DSN and an uptime check** |
 | 19 | CI/CD quality gates | ✅ / 🟡 | `.github/workflows/ci.yml` (lint, types, coverage, build, audit, e2e). **First GitHub run pending** |
 | 20 | Deployment and recovery docs | ✅ | DEPLOYMENT_GUIDE.md, LOAD_BALANCING.md, KUBERNETES.md |
 

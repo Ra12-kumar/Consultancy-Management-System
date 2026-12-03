@@ -34,6 +34,7 @@ async function preferenceNames(e: Lean) {
     scholarship: p.scholarship,
     admissionYear: p.admissionYear,
     intake: p.intake,
+    country: p.country ?? '',
     entranceExamNotes: p.entranceExamNotes,
     counsellingRequest: p.counsellingRequest,
   };

@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from 'express';
 import mongoose from 'mongoose';
 import { ZodError } from 'zod';
 import { ApiError } from '../utils/ApiError.js';
+import { reportError } from '../utils/errorTracking.js';
 import { logger } from '../utils/logger.js';
 
 const DB_UNAVAILABLE = new Set(['MongoServerSelectionError', 'MongooseServerSelectionError', 'MongoNetworkError', 'MongoNetworkTimeoutError', 'MongoNotConnectedError']);
@@ -47,6 +48,7 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
   const requestId = (req as Request & { id?: string }).id;
   if (!apiError || apiError.statusCode >= 500) {
     (req.log ?? logger).error({ err, path: req.path, method: req.method, requestId }, apiError ? apiError.message : 'Unhandled error');
+    reportError(err, { requestId, method: req.method, path: req.path });
   }
   if (!apiError) {
     res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Something went wrong' }, requestId });

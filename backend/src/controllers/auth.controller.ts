@@ -12,7 +12,7 @@ const body = <T>(req: Request) => (req as Body<T>).valid.body;
 const emailAvailable = () => mailStatus() === 'smtp';
 const NO_EMAIL = 'We could not email your code because email delivery is not set up yet. Please contact us to activate your account.';
 
-// Same answer whether the email is new or already registered (no account enumeration).
+// A new email gets a verification code; an already-registered email is refused (409 EMAIL_EXISTS) and nothing is emailed.
 export async function register(req: Request, res: Response) {
   await auth.register(body(req), req);
   sendSuccess(res, { message: emailAvailable() ? 'We have sent a 6-digit code to your email. Enter it to activate your account.' : NO_EMAIL, emailDelivery: emailAvailable() }, { status: 201 });

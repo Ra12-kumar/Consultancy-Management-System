@@ -106,13 +106,7 @@ export default function CounsellorWorkspaceShell({ children }: { children: React
   const sidebar = (
     <div className="flex h-full flex-col bg-[radial-gradient(120%_60%_at_0%_0%,#4c2fb8_0%,transparent_60%),linear-gradient(180deg,#2a1872_0%,#1d1157_55%,#150c40_100%)] text-white">
       <Link href="/counsellor" className="flex items-center gap-3 px-5 pt-6 pb-5 focus-visible:outline-none" aria-label="Udaan counsellor dashboard">
-        <span className="flex size-10 items-center justify-center rounded-xl bg-white/10 ring-1 ring-white/15">
-          <img src="/udan/flight-mark-light.svg" alt="" width={24} height={23} />
-        </span>
-        <span className="leading-tight">
-          <span className="block text-xl font-bold tracking-tight">Udaan</span>
-          <span className="block text-[11px] text-violet-200/80">Education Consultancy</span>
-        </span>
+        <img src="/udan/udpath-logo.png" alt="UDPATH Education Consultancy" width={1536} height={1024} className="h-14 w-auto rounded-lg" />
       </Link>
       <div className="mx-4 flex items-center gap-3 rounded-2xl bg-white/[0.07] p-3 ring-1 ring-white/10">
         <span className="relative">

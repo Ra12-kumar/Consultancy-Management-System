@@ -31,3 +31,7 @@ npm-debug.log*
 Thumbs.db
 .vscode/
 .idea/
+
+# Claude Code hook logs and personal overrides
+.claude/logs/
+.claude/settings.local.json

@@ -29,6 +29,8 @@ const schema = z
     // Browser origins allowed to call the API (CORS) and to send cookie-authenticated writes (CSRF check).
     CORS_ORIGINS: csv,
     MONGODB_URI: z.string().regex(/^mongodb(\+srv)?:\/\//, 'must be a mongodb:// or mongodb+srv:// URI'),
+    // Connections per API instance. Keep (instances x this) within the database plan's connection limit.
+    MONGODB_MAX_POOL_SIZE: z.preprocess(emptyToUndefined, z.coerce.number().int().min(5).max(500).default(100)),
     SESSION_SECRET: z.string().min(32, 'must be at least 32 characters'),
     SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(30).default(7),
     SESSION_MAX_DAYS: z.coerce.number().int().min(1).max(90).default(30),
@@ -69,6 +71,11 @@ const schema = z
     REDIS_PREFIX: z.preprocess(emptyToUndefined, z.string().regex(/^[a-z0-9:_-]{1,40}$/).default('consultancy')),
     // How long public catalogue answers stay cached (seconds). Admin changes clear the cache at once.
     CACHE_TTL_SECONDS: z.coerce.number().int().min(5).max(86_400).default(300),
+    // Prometheus metrics at /api/metrics need a bearer token of at least 24 characters; without one the route does not exist.
+    METRICS_TOKEN: z.preprocess(emptyToUndefined, z.string().min(24, 'must be at least 24 characters').optional()),
+    // Error tracking (Sentry or compatible). Off when empty. Only server errors are sent, with request bodies, cookies and headers removed.
+    SENTRY_DSN: z.preprocess(emptyToUndefined, z.string().url('must be a DSN URL').optional()),
+    SENTRY_ENVIRONMENT: z.preprocess(emptyToUndefined, z.string().max(40).optional()),
   })
   .superRefine((env, ctx) => {
     // This project's data must never go to the Gym application's database.

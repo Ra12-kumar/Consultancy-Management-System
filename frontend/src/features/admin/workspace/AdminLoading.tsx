@@ -11,12 +11,8 @@ export default function AdminLoading() {
       <style>{adminChrome}</style>
       <aside aria-hidden="true" className="sticky top-0 hidden h-screen w-60 shrink-0 border-r border-line bg-surface lg:block">
         <div className="flex items-center gap-2.5 px-5 pt-5 pb-4">
-          <span className="inline-flex size-9 items-center justify-center rounded-xl bg-navy text-gold ring-1 ring-gold/40">
-            <svg viewBox="0 0 24 24" className="size-5" fill="currentColor">
-              <path d="M12 3 1 9l11 6 9-4.9V17h2V9L12 3Zm-6 9.6V16c0 1.7 2.7 3 6 3s6-1.3 6-3v-3.4l-6 3.3-6-3.3Z" />
-            </svg>
-          </span>
-          <span className="text-[17px] font-semibold">Udaan</span>
+          {/* eslint-disable-next-line @next/next/no-img-element -- local logo */}
+          <img src="/udan/udpath-logo.png" alt="UDPATH Education Consultancy" width={1536} height={1024} className="h-14 w-auto rounded-lg" />
         </div>
         <div className="space-y-2 px-3 pt-4">
           {Array.from({ length: 9 }, (_, i) => (

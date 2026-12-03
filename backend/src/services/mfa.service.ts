@@ -8,13 +8,12 @@ import { verifyPassword } from '../utils/password.js';
 import { newTotpSecret, otpauthUrl, verifyTotp } from '../utils/totp.js';
 import { actorFrom, audit } from './audit.service.js';
 import { safeEmail } from './enquiryShared.js';
+import { recordFailedAttempt } from './lockout.service.js';
 import { createSession } from './session.service.js';
 import { consumeToken, issueToken, peekToken } from './token.service.js';
 
 // Optional two-step sign-in for administrators (authenticator app codes, plus single-use recovery codes).
 
-const MAX_FAILED = 10;
-const LOCK_MS = 15 * 60_000;
 const recoveryCode = () => crypto.randomBytes(5).toString('hex').toUpperCase().replace(/(.{5})/, '$1-');
 const normaliseRecovery = (c: string) => c.toUpperCase().replace(/[^A-F0-9]/g, '');
 
@@ -84,12 +83,11 @@ export async function issueChallenge(userId: string) {
 export async function completeChallenge(input: { challenge: string; code: string }, req: Request, res: Response) {
   const userId = await peekToken(input.challenge, 'mfa_challenge');
   if (!userId) throw new ApiError(400, 'INVALID_TOKEN', 'Your sign-in expired. Please enter your password again.');
-  const user = await UserModel.findById(userId).select('+failedLogins +lockedUntil').lean();
+  const user = await UserModel.findById(userId).select('+lockedUntil').lean();
   if (!user || user.status !== 'active') throw new ApiError(400, 'INVALID_TOKEN', 'Your sign-in expired. Please enter your password again.');
   if (user.lockedUntil && user.lockedUntil > new Date()) throw new ApiError(429, 'ACCOUNT_LOCKED', 'Too many failed sign-ins. Please wait 15 minutes.');
   if (!(await checkSecondFactor(String(userId), input.code))) {
-    const failed = (user.failedLogins ?? 0) + 1;
-    await UserModel.updateOne({ _id: userId }, { $set: { failedLogins: failed >= MAX_FAILED ? 0 : failed, ...(failed >= MAX_FAILED && { lockedUntil: new Date(Date.now() + LOCK_MS) }) } });
+    await recordFailedAttempt(userId);
     throw new ApiError(422, 'INVALID_CODE', 'That code is not right', [{ field: 'code', message: 'Incorrect code' }]);
   }
   if (!(await consumeToken(input.challenge, 'mfa_challenge'))) throw new ApiError(400, 'INVALID_TOKEN', 'Your sign-in expired. Please enter your password again.');

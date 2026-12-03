@@ -1,0 +1,63 @@
+# Deployment to Kubernetes. Manual only: choose the environment and the image tag (a version tag such as 1.2.0 or sha-<commit>)
+# that the Docker images workflow already pushed and scanned. The "production" environment should require reviewer
+# approval (Settings > Environments). Needs the environment secret KUBE_CONFIG (a base64-encoded kubeconfig for a
+# deploy-only service account). Secrets inside the cluster (api-secrets) are created by you, never by this pipeline.
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options: [staging, production]
+        required: true
+      tag:
+        description: Image tag to deploy (for example 1.2.0 or sha-abc1234)
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: ${{ inputs.environment }}
+    env:
+      TARGET: ${{ inputs.environment }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate the inputs
+        run: |
+          echo "$TAG" | grep -Eq '^[A-Za-z0-9._-]{1,128}$'
+          echo "$TARGET" | grep -Eq '^(staging|production)$'
+      - name: Configure kubectl
+        run: |
+          mkdir -p ~/.kube
+          echo "$KUBE_CONFIG" | base64 -d > ~/.kube/config
+          chmod 600 ~/.kube/config
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+      - name: Point the overlay at the registry images and the chosen tag (this checkout only; nothing is committed)
+        working-directory: deploy/k8s/overlays/${{ inputs.environment }}
+        run: |
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}"
+          sed -i "s|newName: .*/api$|newName: ${repo}/api|; s|newName: .*/web$|newName: ${repo}/web|; s|newTag: .*|newTag: \"${TAG}\"|" kustomization.yaml
+          kubectl kustomize . | grep -E "image:"
+      - name: Apply
+        run: kubectl apply -k "deploy/k8s/overlays/${TARGET}"
+      - name: Wait for the rollout (rolls back on failure)
+        run: |
+          ns=education-consultancy
+          [ "$TARGET" = staging ] && ns=education-consultancy-staging
+          if ! kubectl -n "$ns" rollout status deployment/api --timeout=300s || ! kubectl -n "$ns" rollout status deployment/web --timeout=300s; then
+            kubectl -n "$ns" rollout undo deployment/api
+            kubectl -n "$ns" rollout undo deployment/web
+            exit 1
+          fi

@@ -9,13 +9,12 @@ import { burnPasswordCheck, hashPassword, verifyPassword } from '../utils/passwo
 import { audit, actorFrom, SYSTEM_ACTOR } from './audit.service.js';
 import { issueChallenge } from './mfa.service.js';
 import { enqueueEmail } from './email.service.js';
+import { recordFailedAttempt } from './lockout.service.js';
 import { createSession, endAllSessions } from './session.service.js';
 import { consumeOtp, issueOtp } from './otp.service.js';
 import { consumeToken, issueToken } from './token.service.js';
 import { checkInviteCode, redeemInviteCode, releaseInviteCode } from './inviteCode.service.js';
 
-const MAX_FAILED_LOGINS = 10;
-const LOCK_MS = 15 * 60_000;
 const link = (path: string, token?: string) => `${env.FRONTEND_URL.replace(/\/+$/, '')}${path}${token ? `?token=${encodeURIComponent(token)}` : ''}`;
 const badLogin = () => new ApiError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect');
 
@@ -33,21 +32,22 @@ export async function sendVerification(user: { _id: unknown; name: string; email
 type Qualification = (typeof QUALIFICATIONS)[number];
 type Registration = { name: string; email: string; mobile: string; password: string; qualification?: Qualification; preferredCourse?: string; preferredLocation?: string; accountType?: 'student' | 'counsellor' | 'admin'; inviteCode?: string };
 
-// Public registration ALWAYS creates a student. An email that already has an account gets the same answer
-// (no account enumeration) and its owner is told by email instead.
+// Public registration ALWAYS creates a student. An email that already has an account is refused with a clear
+// message (and no email is sent), so the person can sign in instead.
+const emailTaken = () => new ApiError(409, 'EMAIL_EXISTS', 'This email is already registered. Please sign in instead.', [{ field: 'email', message: 'This email is already registered. Please sign in instead.' }]);
+
 export async function register(input: Registration, req: Request) {
   await assertEmailDomainAcceptsMail(input.email);
   if (input.accountType && input.accountType !== 'student') return registerStaff({ ...input, accountType: input.accountType }, req);
   const existing = await UserModel.findOne({ email: input.email }).lean();
   if (existing) {
-    await enqueueEmail({ to: existing.email, template: 'existing_account', params: { name: existing.name }, secretParams: { link: link('/login') }, dedupeKey: `existing:${String(existing._id)}:${new Date().toISOString().slice(0, 13)}` });
-    return;
+    throw emailTaken();
   }
   let user;
   try {
     user = await UserModel.create({ name: input.name, email: input.email, mobile: input.mobile, passwordHash: await hashPassword(input.password), role: 'student' });
   } catch (err) {
-    if ((err as { code?: number }).code === 11000) return; // registered a moment ago by a parallel request
+    if ((err as { code?: number }).code === 11000) throw emailTaken(); // registered a moment ago by a parallel request
     throw err;
   }
   // Optional academic details from the sign-up form start the student's profile.
@@ -72,9 +72,8 @@ async function registerStaff(input: Registration & { accountType: 'counsellor' |
   const invite = await checkInviteCode(input.inviteCode, input.accountType, input.email);
   const existing = await UserModel.findOne({ email: input.email }).lean();
   if (existing) {
-    // Same answer as for students (no account enumeration); the code is not used up.
-    await enqueueEmail({ to: existing.email, template: 'existing_account', params: { name: existing.name }, secretParams: { link: link('/login') }, dedupeKey: `existing:${String(existing._id)}:${new Date().toISOString().slice(0, 13)}` });
-    return;
+    // The code is not used up.
+    throw emailTaken();
   }
   const id = new mongoose.Types.ObjectId();
   await redeemInviteCode(invite._id, id);
@@ -83,7 +82,7 @@ async function registerStaff(input: Registration & { accountType: 'counsellor' |
     user = await UserModel.create({ _id: id, name: input.name, email: input.email, mobile: input.mobile, passwordHash: await hashPassword(input.password), role: invite.role, permissions: invite.role === 'admin' ? invite.permissions : [] });
   } catch (err) {
     await releaseInviteCode(invite._id, id);
-    if ((err as { code?: number }).code === 11000) return;
+    if ((err as { code?: number }).code === 11000) throw emailTaken();
     throw err;
   }
   await sendVerification(user, 'welcome_verify');
@@ -91,7 +90,7 @@ async function registerStaff(input: Registration & { accountType: 'counsellor' |
 }
 
 export async function login({ email, password }: { email: string; password: string }, req: Request, res: Response) {
-  const user = await UserModel.findOne({ email }).select('+passwordHash +failedLogins +lockedUntil').lean();
+  const user = await UserModel.findOne({ email }).select('+passwordHash +lockedUntil').lean();
   if (!user) {
     await burnPasswordCheck(password);
     throw badLogin();
@@ -102,10 +101,7 @@ export async function login({ email, password }: { email: string; password: stri
   }
   const ok = await verifyPassword(user.passwordHash, password);
   if (!ok || user.status !== 'active') {
-    if (!ok) {
-      const failed = (user.failedLogins ?? 0) + 1;
-      await UserModel.updateOne({ _id: user._id }, { $set: { failedLogins: failed >= MAX_FAILED_LOGINS ? 0 : failed, ...(failed >= MAX_FAILED_LOGINS && { lockedUntil: new Date(Date.now() + LOCK_MS) }) } });
-    }
+    if (!ok) await recordFailedAttempt(user._id);
     throw badLogin();
   }
   // Nobody signs in before verifying their email (invited admins verify through their set-password link).

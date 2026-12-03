@@ -78,7 +78,8 @@ export async function createEnquiry(req: Request, input: CreateEnquiryInput) {
   if (open) throw new ApiError(409, 'DUPLICATE_ENQUIRY', `You already have an open enquiry for this course (${open.reference}). Add details to it instead.`, [{ field: 'reference', message: open.reference }]);
 
   const [user, profile] = await Promise.all([UserModel.findById(req.user!.id).lean(), StudentProfileModel.findOne({ user: req.user!.id }).lean()]);
-  const { idempotencyKey, source, campaign, callbackTime, ...preferences } = input;
+  const { idempotencyKey, source, campaign, callbackTime, qualification, passingYear, scoreType, score, cgpaScale, city, state, ...preferences } = input;
+  const isCgpa = scoreType === 'cgpa';
   let created;
   try {
     created = await EnquiryModel.create({
@@ -92,11 +93,14 @@ export async function createEnquiry(req: Request, input: CreateEnquiryInput) {
         name: user!.name,
         email: user!.email,
         mobile: user!.mobile ?? null,
-        city: profile?.personal?.city ?? '',
-        state: profile?.personal?.state ?? '',
-        qualification: profile?.academic?.highestQualification ?? null,
-        percentage: profile?.academic?.percentage ?? null,
-        passingYear: profile?.academic?.passingYear ?? null,
+        // What the student typed on the enquiry form wins; otherwise the profile is used.
+        city: city ?? profile?.personal?.city ?? '',
+        state: state ?? profile?.personal?.state ?? '',
+        qualification: qualification ?? profile?.academic?.highestQualification ?? null,
+        percentage: score !== undefined ? (isCgpa ? null : score) : (profile?.academic?.percentage ?? null),
+        cgpa: isCgpa ? (score ?? null) : null,
+        cgpaScale: isCgpa ? (cgpaScale ?? null) : null,
+        passingYear: passingYear ?? profile?.academic?.passingYear ?? null,
         entranceExams: profile?.academic?.entranceExams ?? [],
         marks: { class10: profile?.marks?.class10?.percentage ?? null, class12: profile?.marks?.class12?.percentage ?? null, graduation: profile?.marks?.graduation?.percentage ?? null },
       },

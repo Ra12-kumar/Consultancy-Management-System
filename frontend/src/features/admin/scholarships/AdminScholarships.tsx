@@ -11,6 +11,7 @@ import { useAuth } from "@/features/auth/AuthProvider";
 import { SampleBadge } from "@/features/catalog/CatalogUi";
 import { CATEGORY_LABELS, PROVIDERS, Reasons, ResultBadge, benefitText } from "@/features/scholarships/Scholarships";
 import { useApiData } from "@/hooks/useApiData";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { formatINR, paiseToRupees, rupeesToPaise, slugify } from "@/lib/format";
 import { api, apiGet, apiPatch, apiPost, fieldErrors } from "@/services/api";
 import type { PageMeta } from "@/types/api";
@@ -221,11 +222,12 @@ export function AdminScholarshipList() {
   const router = useRouter();
   const [f, setF] = useState({ q: "", status: "", page: 1 });
   const [creating, setCreating] = useState(false);
+  const search = useDebouncedValue(f.q);
   const list = useApiData(async (signal) => {
-    const qs = new URLSearchParams({ page: String(f.page), ...(f.q && { q: f.q }), ...(f.status && { status: f.status }) });
+    const qs = new URLSearchParams({ page: String(f.page), ...(search && { q: search }), ...(f.status && { status: f.status }) });
     const { data, meta } = await api<AdminScholarship[]>("GET", `/admin/scholarships?${qs}`, { signal });
     return { items: data, meta: meta as PageMeta };
-  }, [f.q, f.status, f.page]);
+  }, [search, f.status, f.page]);
   return (
     <div>
       <PageTitle title="Scholarships" subtitle="College scholarships, Udaan offers and government schemes. Rules drive students' preliminary eligibility; awards are decided on each application." action={!creating ? <Button onClick={() => setCreating(true)}>Add scholarship</Button> : undefined} />
@@ -437,11 +439,12 @@ function ApplicationPanel({ a, onDone }: { a: AdminScholarshipApplication; onDon
 export function AdminScholarshipApplications() {
   const [f, setF] = useState({ q: "", status: "", page: 1 });
   const [openId, setOpenId] = useState<string | null>(null);
+  const search = useDebouncedValue(f.q);
   const list = useApiData(async (signal) => {
-    const qs = new URLSearchParams({ page: String(f.page), ...(f.q && { q: f.q }), ...(f.status && { status: f.status }) });
+    const qs = new URLSearchParams({ page: String(f.page), ...(search && { q: search }), ...(f.status && { status: f.status }) });
     const { data, meta } = await api<AdminScholarshipApplication[]>("GET", `/admin/scholarship-applications?${qs}`, { signal });
     return { items: data, meta: meta as PageMeta };
-  }, [f.q, f.status, f.page]);
+  }, [search, f.status, f.page]);
   return (
     <div>
       <PageTitle title="Scholarship applications" subtitle="Review applications, ask for documents and record decisions. The preliminary check is a guide, never a decision." />

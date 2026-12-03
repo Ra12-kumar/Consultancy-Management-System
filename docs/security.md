@@ -34,7 +34,9 @@
 - **Accounts:**
   - Generic sign-in errors and a timing-equalised failure path.
   - Lockout for 15 minutes after 10 failures. Rate limits on sign-in, registration and emailed links.
-  - Registration and the reset request answer the same way whether an account exists or not.
+  - The reset request answers the same way whether an account exists or not. Registration does **not**: an already-registered email gets 409 `EMAIL_EXISTS` (a deliberate usability choice; limited per network).
+  - Failed sign-in and second-factor attempts are counted atomically. Current-password checks (change password, turning two-step sign-in off) have their own per-account limit.
+  - Tokens and email addresses in URLs and the `Referer` header are removed before requests are logged; the Nginx access log records paths without query strings.
 - **Email links:** verification (24 h), reset (30 min) and admin set-password (72 h) are random, stored hashed, single use (atomic), and invalidated when a newer link is issued. A reset or set-password ends every session.
 - **Roles:**
   - Public registration always creates a student. Strict schemas refuse `role` and any unknown field (mass assignment).
@@ -137,12 +139,11 @@
 ## Known limitations
 - **Documents:** the checklist tracks names only. Students are told not to email documents; secure uploads arrive in a later stage.
 - **Reminders and queue:** appointment reminders and the email queue run inside the API process (no Redis). A long outage delays reminders until the next run.
-- **Fee publishing** uses two ordered writes guarded by a unique index; there is no multi-document transaction, because the local MongoDB is standalone.
+- **Fee publishing** runs in a transaction on a replica set (e.g. Atlas). On a standalone MongoDB it uses two ordered writes guarded by a unique index, so a crash between them could leave no published version.
 - **College images** are https URLs until uploads arrive; use only images you are licensed to use.
-- **Rate limits** are in memory per server process. Use a shared store (e.g. Redis) when running several API instances.
+- **Rate limits** are shared through Redis when `REDIS_URL` is set; without it each API instance counts on its own.
 - **The email queue** lives in MongoDB with an atomic claim and lock, so it survives restarts and works with several workers. It is not BullMQ or Redis, and delivery depends on the provider.
-- **Admin MFA** (optional in the spec) is not implemented yet.
-- **Photo and document uploads** come in a later stage, with signature checks and private storage.
+- **Two-step sign-in** is optional for administrators; it is not enforced.
 - **Sensitive actions:** `requireVerifiedEmail` is ready for enquiries and applications in Stage 3.
 
 ## Roles and data isolation (in place)

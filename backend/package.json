@@ -30,6 +30,7 @@
     "online:import": "node --use-system-ca --import tsx ../database/scripts/import-online-universities.ts"
   },
   "dependencies": {
+    "@sentry/node": "^11.14.0",
     "argon2": "^0.45.1",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
@@ -44,6 +45,7 @@
     "nodemailer": "^10.2.1",
     "pino": "^10.4.0",
     "pino-http": "^11.0.0",
+    "prom-client": "^15.1.3",
     "redis": "^5.12.1",
     "swagger-ui-dist": "^5.34.0",
     "zod": "^4.6.7"

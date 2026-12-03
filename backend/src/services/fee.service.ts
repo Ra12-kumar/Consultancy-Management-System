@@ -1,4 +1,5 @@
 import type { Request } from 'express';
+import { runAtomically } from '../config/database.js';
 import { CollegeCourseModel } from '../models/CollegeCourse.js';
 import { CollegeFeeModel } from '../models/CollegeFee.js';
 import { ApiError } from '../utils/ApiError.js';
@@ -122,24 +123,27 @@ export async function publishFee(id: string, req: Request) {
   const b = breakdownOf({ ...feeInput(fee as Lean), durationMonths: o.durationMonths });
 
   const scope = { collegeCourse: fee.collegeCourse, academicYear: fee.academicYear, intake: fee.intake };
-  const previous = await CollegeFeeModel.findOneAndUpdate({ ...scope, status: 'published' }, { $set: { status: 'superseded' } }, { new: true }).lean();
-  let published;
-  try {
-    published = await CollegeFeeModel.findOneAndUpdate(
-      { _id: id, status: 'draft' },
-      { $set: { status: 'published', publishedBy: req.user!.id, publishedAt: new Date(), durationMonths: o.durationMonths, ...storedTotals(b) } },
-      { new: true },
-    ).lean();
-  } catch (err) {
-    // Someone else published for the same scope at the same moment: keep theirs.
-    if ((err as { code?: number }).code === 11000) throw new ApiError(409, 'CONFLICT', 'Another version was published at the same time. Reload and try again.');
-    throw err;
-  }
-  if (!published) {
-    // The draft changed state meanwhile: put the previous version back.
-    if (previous) await CollegeFeeModel.updateOne({ _id: previous._id, status: 'superseded' }, { $set: { status: 'published' } });
-    throw new ApiError(409, 'FEE_LOCKED', 'This draft was published or archived meanwhile. Reload and try again.');
-  }
+  const { previous, published } = await runAtomically(async (session) => {
+    const previous = await CollegeFeeModel.findOneAndUpdate({ ...scope, status: 'published' }, { $set: { status: 'superseded' } }, { new: true, session }).lean();
+    let published;
+    try {
+      published = await CollegeFeeModel.findOneAndUpdate(
+        { _id: id, status: 'draft' },
+        { $set: { status: 'published', publishedBy: req.user!.id, publishedAt: new Date(), durationMonths: o.durationMonths, ...storedTotals(b) } },
+        { new: true, session },
+      ).lean();
+    } catch (err) {
+      // Someone else published for the same scope at the same moment: keep theirs.
+      if ((err as { code?: number }).code === 11000) throw new ApiError(409, 'CONFLICT', 'Another version was published at the same time. Reload and try again.');
+      throw err;
+    }
+    if (!published) {
+      // The draft changed state meanwhile: keep the previous version. A transaction rolls back by itself.
+      if (previous && !session) await CollegeFeeModel.updateOne({ _id: previous._id, status: 'superseded' }, { $set: { status: 'published' } });
+      throw new ApiError(409, 'FEE_LOCKED', 'This draft was published or archived meanwhile. Reload and try again.');
+    }
+    return { previous, published };
+  });
   await refreshCollegeSummary(fee.college);
   await audit(actorFrom(req), 'pricing.fee_published', { type: 'fee', id }, req, { offering: String(fee.collegeCourse), academicYear: fee.academicYear, version: fee.version, supersedes: previous ? String(previous._id) : null, officialTotalMinor: b.officialTotalMinor });
   return toFee(published as Lean);
