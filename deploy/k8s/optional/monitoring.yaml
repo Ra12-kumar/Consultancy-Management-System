@@ -44,11 +44,11 @@ spec:
           for: 10m
           labels: { severity: warning }
           annotations: { summary: "95th percentile API latency is above 1.5 s" }
-        - alert: MongoDbUnreachable
-          expr: min(dependency_up{name="mongodb", namespace="education-consultancy"}) == 0
+        - alert: DatabaseUnreachable
+          expr: min(dependency_up{name="postgresql", namespace="education-consultancy"}) == 0
           for: 2m
           labels: { severity: critical }
-          annotations: { summary: "An API pod cannot reach MongoDB", description: "Pods stop receiving traffic (readiness 503). Check Atlas status and the IP access list." }
+          annotations: { summary: "An API pod cannot reach PostgreSQL", description: "Pods stop receiving traffic (readiness 503). Check the Neon status page and DATABASE_URL." }
         - alert: RedisUnreachable
           expr: min(dependency_up{name="redis", namespace="education-consultancy"}) == 0
           for: 10m

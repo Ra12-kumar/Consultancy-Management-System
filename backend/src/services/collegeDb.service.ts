@@ -13,7 +13,7 @@ import { officialWebsite } from './wikidata.service.js';
 //   Auth: "Authorization: Bearer cdb_…". Daily quota per key (free plan: 30–50 a day), resets at midnight UTC;
 //   X-RateLimit-Remaining is sent on every response.
 // It has no course, fee, ownership, website or location-filter data, and its terms say nothing about storing
-// results, so nothing is written to MongoDB: answers are cached in memory only, for a few hours.
+// results, so nothing is written to the database: answers are cached in memory only, for a few hours.
 
 const BASE = 'https://api.collegedb.in'; // the only host this service ever calls
 const TIMEOUT_MS = 8000;

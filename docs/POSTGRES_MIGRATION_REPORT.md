@@ -1,7 +1,14 @@
 # MongoDB → Neon PostgreSQL migration report
 
-Status on 2026-12-04: **the data and the code are migrated and verified. The live site still runs on MongoDB** until the
-switch-over below is done. MongoDB was only read, never changed or deleted.
+**Switched on 2026-12-04: the application in `education-consultancy` now runs on Neon PostgreSQL.** MongoDB was only
+read, never changed or deleted. A fresh backup was taken just before the switch
+(`storage/backups/2026-12-04T07-37-29-300Z/`). Browser end-to-end tests: 16 passed.
+
+**Do not run `npm run db:migrate-to-postgres` again** (except as `-- --dry-run`): it would overwrite newer data in
+Neon with the old MongoDB values. The status tables and "Remaining" list below were written before the switch.
+
+Still open: the CI workflow change to PostgreSQL is not committed (it is in the `education-consultancy-pg` folder),
+and the Neon database is in US East, which is slow from India.
 
 ## Where things are
 

@@ -23,7 +23,7 @@ const details = {
 };
 
 describe('Admin → Contact information', () => {
-  it('saves every field in MongoDB and the public site endpoint returns them right away', async () => {
+  it('saves every field in the database and the public site endpoint returns them right away', async () => {
     const { c } = await createAdmin();
     expect((await request(app).get('/api/site')).body.data.organisation).toMatchObject({ name: '', contactPerson: '', mapsUrl: '', linkedin: '' });
     const res = await c.put('/api/admin/settings/site', { organisation: details });

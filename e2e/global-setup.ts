@@ -35,7 +35,7 @@ export default async function globalSetup() {
   });
   execFileSync("npx tsx database/seeds/seed-catalog.ts", {
     cwd: root,
-    env: { ...process.env, NODE_ENV: "test", DATABASE_URL: db.pooled, DIRECT_URL: db.direct, MONGODB_URI: "", LOG_LEVEL: "warn", SESSION_SECRET: "e2e-session-secret-that-is-long-enough-0123456789" },
+    env: { ...process.env, NODE_ENV: "test", DATABASE_URL: db.pooled, DIRECT_URL: db.direct, LOG_LEVEL: "warn", SESSION_SECRET: "e2e-session-secret-that-is-long-enough-0123456789" },
     stdio: "inherit",
     shell: true,
   });

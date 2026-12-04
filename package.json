@@ -2,7 +2,7 @@
   "name": "education-consultancy",
   "version": "0.1.0",
   "private": true,
-  "description": "Education Consultancy Management System (Next.js frontend + Express/TypeScript backend + MongoDB).",
+  "description": "Education Consultancy Management System (Next.js frontend + Express/TypeScript backend + PostgreSQL).",
   "workspaces": [
     "backend",
     "frontend"
@@ -32,11 +32,8 @@
     "websites:check": "npm --workspace backend run websites:check --",
     "online:import": "npm --workspace backend run online:import --",
     "db:check": "npm --workspace backend run db:check",
-    "db:backup": "npm --workspace backend run db:backup",
-    "db:migrate-to-postgres": "npm --workspace backend run db:migrate-to-postgres --",
     "prisma:generate": "npm --workspace backend run prisma:generate",
     "prisma:deploy": "npm --workspace backend run prisma:deploy",
-    "db:copy-to-atlas": "npm --workspace backend run db:copy-to-atlas",
     "email:purge-secrets": "npm --workspace backend run email:purge-secrets",
     "admin:bootstrap": "npm --workspace backend run admin:bootstrap --",
     "invite:create": "npm --workspace backend run invite:create --",

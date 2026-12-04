@@ -12,7 +12,7 @@ import { apiGet, apiPut, fieldErrors } from "@/services/api";
 import type { ApiError } from "@/types/api";
 
 // Admin → Contact information: the company's contact details shown in the website footers' "Contact us" section.
-// Saved in the site settings document (MongoDB) through the existing /admin/settings/site API, which validates
+// Saved in the site settings document (PostgreSQL) through the existing /admin/settings/site API, which validates
 // every field again; the same details also appear on Site settings.
 
 type Org = SiteInfo["organisation"];

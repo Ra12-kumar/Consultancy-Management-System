@@ -24,7 +24,7 @@ new Gauge({
   labelNames: ['name'],
   registers: [registry],
   collect() {
-    this.set({ name: 'mongodb' }, databaseState() === 'connected' ? 1 : 0);
+    this.set({ name: 'postgresql' }, databaseState() === 'connected' ? 1 : 0);
     // Redis is optional: when it is not configured the series is simply absent.
     const redis = redisState();
     if (redis !== 'disabled') this.set({ name: 'redis' }, redis === 'connected' ? 1 : 0);

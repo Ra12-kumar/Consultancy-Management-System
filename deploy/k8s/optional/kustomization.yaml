@@ -1,10 +1,9 @@
 # Optional add-ons. Apply after the base/overlay, once the prerequisites in docs/MONITORING.md are met:
 #   kubectl apply -k deploy/k8s/optional
-# monitoring.yaml needs the Prometheus Operator CRDs (ServiceMonitor, PrometheusRule); mongo-backup.yaml needs a
-# volume for dumps. Remove a resource from this list to skip it.
+# monitoring.yaml needs the Prometheus Operator CRDs (ServiceMonitor, PrometheusRule). Database backups are handled
+# by Neon (point-in-time restore).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: education-consultancy
 resources:
   - monitoring.yaml
-  - mongo-backup.yaml

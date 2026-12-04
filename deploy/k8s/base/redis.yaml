@@ -1,4 +1,4 @@
-# Redis: cache and shared rate-limit counters only (MongoDB is the source of truth), so no persistence.
+# Redis: cache and shared rate-limit counters only (PostgreSQL is the source of truth), so no persistence.
 # In production you may use a managed Redis instead: delete this file from the kustomization and set
 # REDIS_URL (rediss://…) in api-config. If Redis is down the API keeps working (no cache, per-pod limits).
 apiVersion: apps/v1

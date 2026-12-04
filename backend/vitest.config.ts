@@ -15,7 +15,6 @@ export default defineConfig({
       // The in-memory PGlite serves one connection at a time (parallel connections would interleave on its single
       // backend), so local runs use a pool of one; requests then simply queue, as they would for a busy pool.
       DATABASE_POOL_SIZE: db.local ? '1' : '5',
-      MONGODB_URI: '',
       SESSION_SECRET: 'test-session-secret-that-is-long-enough-0123456789',
       LOG_LEVEL: process.env.TEST_LOG_LEVEL ?? 'silent',
       METRICS_TOKEN: 'test-metrics-token-0123456789abcdef',

@@ -19,7 +19,6 @@ const backendEnv = {
   DATABASE_URL: e2eDb.pooled,
   DIRECT_URL: e2eDb.direct,
   DATABASE_POOL_SIZE: "5",
-  MONGODB_URI: "",
   FRONTEND_URL: E2E.web,
   CORS_ORIGINS: E2E.web,
   SESSION_SECRET: E2E_SESSION_SECRET,

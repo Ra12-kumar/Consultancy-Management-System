@@ -18,7 +18,7 @@ initErrorTracking();
 let server: Server | null = null;
 let stopping: Promise<void> | null = null;
 
-// Graceful, bounded, run-once shutdown: stop accepting requests, let in-flight ones finish, close MongoDB.
+// Graceful, bounded, run-once shutdown: stop accepting requests, let in-flight ones finish, close the database.
 function shutdown(reason: string, exitCode = 0) {
   if (stopping) return stopping;
   logger[exitCode ? 'fatal' : 'info']({ reason }, 'Shutting down');
@@ -30,7 +30,7 @@ function shutdown(reason: string, exitCode = 0) {
     if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
     await flushErrorTracking();
     await disconnectRedis();
-    await disconnectDatabase().catch((err: Error) => logger.warn({ err: { name: err.name, message: err.message } }, 'MongoDB did not close cleanly during shutdown'));
+    await disconnectDatabase().catch((err: Error) => logger.warn({ err: { name: err.name, message: err.message } }, 'The database did not close cleanly during shutdown'));
     process.exit(exitCode);
   })();
   return stopping;
@@ -52,7 +52,7 @@ async function start() {
     await connectDatabase();
   } catch (err) {
     const e = err as Error;
-    logger.fatal({ err: { name: e.name, message: e.message } }, 'Could not connect to MongoDB');
+    logger.fatal({ err: { name: e.name, message: e.message } }, 'Could not connect to PostgreSQL');
     process.exit(1);
   }
   // Optional shared cache and rate-limit store; the API also runs without it.

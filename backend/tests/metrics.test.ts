@@ -21,7 +21,7 @@ describe('GET /api/metrics', () => {
     expect(res.headers['cache-control']).toBe('no-store');
     expect(res.text).toMatch(/^process_cpu_user_seconds_total /m);
     expect(res.text).toMatch(/^http_request_duration_seconds_bucket/m);
-    expect(res.text).toMatch(/dependency_up\{name="mongodb"\}/);
+    expect(res.text).toMatch(/dependency_up\{name="postgresql"\}/);
     expect(res.text).not.toMatch(/some-private-looking-slug|secret-search-term/);
   });
 });
