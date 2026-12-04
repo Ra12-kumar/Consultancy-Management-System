@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { describe, expect, it } from 'vitest';
-import { UserModel } from '../src/models/User.js';
+import { prisma } from '../src/config/database.js';
 import { applyServerLimits } from '../src/utils/serverLimits.js';
 import { passwordSchema } from '../src/validators/common.js';
 import { PASSWORD, client, registerStudent, useTestDb } from './helpers.js';
@@ -41,7 +41,7 @@ describe('strong passwords', () => {
 describe('consent', () => {
   it('records when the terms were accepted, and which version', async () => {
     expect((await signUp({ acceptTerms: true })).status).toBe(201);
-    const u = await UserModel.findOne({ email: 'kiran@example.com' }).lean();
+    const u = await prisma.user.findUnique({ where: { email: 'kiran@example.com' } });
     expect(u!.termsAcceptedAt).toBeInstanceOf(Date);
     expect(u!.termsVersion).toBe('2026-12');
   });

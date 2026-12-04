@@ -1,8 +1,9 @@
 # Education Consultancy – production-style stack. Its own project name, network and volumes: it shares nothing
 # with any other application on this machine (including the Gym application's Docker resources).
 # Settings come from .env.production (copy .env.example; never commit it). Nothing here drops or resets data.
-# Single-host stack: for a cluster use deploy/k8s (docs/KUBERNETES.md). MongoDB here is reachable only on the
-# internal network; for real production data prefer a managed MongoDB with authentication and backups (docs/deployment.md).
+# Single-host stack: for a cluster use deploy/k8s (docs/KUBERNETES.md). The database is the managed Neon PostgreSQL
+# named by DATABASE_URL (pooled) and DIRECT_URL (migrations) in .env.production; apply migrations with
+# `npm run prisma:deploy` before starting a new version.
 name: education-consultancy
 
 x-hardening: &hardening
@@ -10,21 +11,7 @@ x-hardening: &hardening
   cap_drop: ["ALL"]
 
 services:
-  mongo:
-    image: mongo:7
-    restart: unless-stopped
-    <<: *hardening
-    cap_add: ["CHOWN", "SETGID", "SETUID", "DAC_OVERRIDE", "FOWNER"]
-    volumes:
-      - ec_mongo_data:/data/db
-    # Not published to the host: only the API can reach it.
-    healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-
-  # Cache and shared rate-limit counters only (MongoDB stays the source of truth), so nothing is persisted.
+  # Cache and shared rate-limit counters only (PostgreSQL stays the source of truth), so nothing is persisted.
   redis:
     image: redis:7-alpine
     restart: unless-stopped
@@ -50,7 +37,6 @@ services:
       BACKEND_PORT: "5100"
       # Keeps memory well inside the 512M limit below.
       NODE_OPTIONS: --max-old-space-size=320
-      MONGODB_URI: mongodb://mongo:27017/education_consultancy
       REDIS_URL: redis://redis:6379
       UPLOAD_DIR: /data/uploads
       TRUST_PROXY: "1"
@@ -60,8 +46,6 @@ services:
       resources:
         limits: { cpus: "1.0", memory: 512M }
     depends_on:
-      mongo:
-        condition: service_healthy
       redis:
         condition: service_healthy
 
@@ -88,5 +72,4 @@ services:
         condition: service_healthy
 
 volumes:
-  ec_mongo_data:
   ec_uploads:

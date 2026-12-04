@@ -1,10 +1,6 @@
-import mongoose from 'mongoose';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
-import { CollegeModel } from '../src/models/College.js';
-import { CollegeCourseModel } from '../src/models/CollegeCourse.js';
-import { ShortlistModel } from '../src/models/Shortlist.js';
-import { StoredFileModel } from '../src/models/Support.js';
+import { prisma } from '../src/config/database.js';
 import { createInviteFromCli } from '../src/services/inviteCode.service.js';
 import { makeCollege, seedPlaces } from './catalogFixtures.js';
 import { ORIGIN, app, client, codeFromEmail, createAdmin, registerStudent, useTestDb } from './helpers.js';
@@ -49,7 +45,7 @@ describe('college management (phase 2)', () => {
     expect(logo.body.data.url).toMatch(/^\/api\/colleges\/images\/[a-f0-9]{24}$/);
     expect((await request(app).get('/api/colleges/alpha')).body.data.logoUrl).toBe(logo.body.data.url);
     const again = await upload(w.admin.c, `/api/admin/colleges/${w.id}/logo`, PNG, 'logo2.png');
-    expect(await StoredFileModel.countDocuments({ kind: 'college_image' })).toBe(1);
+    expect(await prisma.storedFile.count({ where: { kind: 'college_image' } })).toBe(1);
     expect((await request(app).get(again.body.data.url)).status).toBe(200);
 
     expect((await upload(w.admin.c, `/api/admin/colleges/${w.id}/brochure`, PNG, 'brochure.pdf')).status).toBe(415);
@@ -62,16 +58,16 @@ describe('college management (phase 2)', () => {
     expect((await request(app).get('/api/colleges/alpha')).body.data.brochureUrl).toBe(br.body.data.url);
 
     // Private student documents are never reachable through the public brochure route.
-    const doc = await StoredFileModel.create({ owner: new mongoose.Types.ObjectId(), kind: 'document', key: `documents/${'a'.repeat(32)}.pdf`, originalName: 'marksheet.pdf', mime: 'application/pdf', size: 10, sha256: 'b'.repeat(64), uploadedBy: new mongoose.Types.ObjectId() });
-    expect((await request(app).get(`/api/colleges/brochures/${doc._id}`)).status).toBe(404);
+    const doc = await prisma.storedFile.create({ data: { ownerId: w.admin.id, kind: 'document', key: `documents/${'a'.repeat(32)}.pdf`, originalName: 'marksheet.pdf', mime: 'application/pdf', size: 10, sha256: 'b'.repeat(64), uploadedById: w.admin.id } });
+    expect((await request(app).get(`/api/colleges/brochures/${doc.id}`)).status).toBe(404);
 
     expect((await w.admin.c.del(`/api/admin/colleges/${w.id}/logo`)).body.data.removed).toBe(true);
-    expect((await CollegeModel.findById(w.id).lean())!.logoUrl).toBe('');
+    expect((await prisma.college.findUnique({ where: { id: w.id } }))!.logoUrl).toBe('');
   });
 
   it('students see only active (published) colleges and active courses; publish and unpublish switch it', async () => {
     const w = await world();
-    await CollegeCourseModel.create({ college: w.college._id, course: w.p.mba._id, durationMonths: 24, status: 'inactive' });
+    await prisma.collegeCourse.create({ data: { collegeId: w.college.id, courseId: w.p.mba.id, durationMonths: 24, status: 'inactive' } });
     let detail = (await request(app).get('/api/colleges/alpha')).body.data;
     expect(detail.offerings.map((o: { course: { slug: string } }) => o.course.slug)).toEqual(['btech-be']);
 
@@ -89,7 +85,7 @@ describe('college management (phase 2)', () => {
     const w = await world();
     expect((await w.admin.c.del(`/api/admin/colleges/${w.id}`)).body.error.code).toBe('COLLEGE_ACTIVE');
     await w.admin.c.post(`/api/admin/colleges/${w.id}/archive`);
-    await ShortlistModel.create({ student: new mongoose.Types.ObjectId(), college: w.college._id });
+    await prisma.shortlist.create({ data: { studentId: w.admin.id, collegeId: w.college.id } });
     expect((await w.admin.c.del(`/api/admin/colleges/${w.id}`)).body.error.code).toBe('IN_USE');
 
     const draft = await w.admin.c.post('/api/admin/colleges', { name: 'Beta College', slug: 'beta', type: 'private' });
@@ -98,9 +94,9 @@ describe('college management (phase 2)', () => {
     await upload(w.admin.c, `/api/admin/colleges/${bid}/brochure`, PDF, 'beta.pdf');
     const del = await w.admin.c.del(`/api/admin/colleges/${bid}`);
     expect(del.status, JSON.stringify(del.body)).toBe(200);
-    expect(await CollegeModel.exists({ _id: bid })).toBeNull();
-    expect(await CollegeCourseModel.countDocuments({ college: bid })).toBe(0);
-    expect(await StoredFileModel.countDocuments({ kind: 'brochure' })).toBe(0);
+    expect(await prisma.college.findUnique({ where: { id: bid } })).toBeNull();
+    expect(await prisma.collegeCourse.count({ where: { collegeId: bid } })).toBe(0);
+    expect(await prisma.storedFile.count({ where: { kind: 'brochure' } })).toBe(0);
   });
 
   it('students and counsellors can never add, edit, upload to or delete colleges', async () => {
@@ -117,7 +113,7 @@ describe('college management (phase 2)', () => {
       expect((await c.del(`/api/admin/colleges/${w.id}`)).status).toBe(403);
       expect((await upload(c, `/api/admin/colleges/${w.id}/logo`, PNG, 'x.png')).status).toBe(403);
     }
-    expect((await CollegeModel.findById(w.id).lean())!.name).toBe('Alpha Institute');
+    expect((await prisma.college.findUnique({ where: { id: w.id } }))!.name).toBe('Alpha Institute');
   });
 });
 
@@ -149,10 +145,10 @@ describe('course management and browsing (phase 3)', () => {
     const p = await seedPlaces();
     await makeCollege({ slug: 'noida-tech', name: 'Noida Tech', location: p.noida._id, course: p.btech._id, tuitionPerYear: 120_000 });
     const chennai = await makeCollege({ slug: 'chennai-biz', name: 'Chennai Business School', location: p.chennai._id, course: p.mba._id, months: 24, tuitionPerYear: 400_000 });
-    await CollegeCourseModel.updateOne({ _id: chennai.offering._id }, { $set: { mode: 'online', minQualification: 'undergraduate' } });
+    await prisma.collegeCourse.update({ where: { id: chennai.offering.id }, data: { mode: 'online', minQualification: 'undergraduate' } });
     await makeCollege({ slug: 'hidden', name: 'Hidden Draft', status: 'draft', location: p.noida._id, course: p.btech._id, tuitionPerYear: 50_000 });
     const off = await makeCollege({ slug: 'closed', name: 'Closed Course College', location: p.noida._id, course: p.btech._id, tuitionPerYear: 60_000 });
-    await CollegeCourseModel.updateOne({ _id: off.offering._id }, { $set: { status: 'inactive' } });
+    await prisma.collegeCourse.update({ where: { id: off.offering.id }, data: { status: 'inactive' } });
 
     const get = async (qs = '') => (await request(app).get(`/api/courses/offerings${qs}`)).body;
     const all = await get();

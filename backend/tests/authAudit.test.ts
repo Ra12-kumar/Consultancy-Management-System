@@ -1,7 +1,5 @@
-import mongoose from 'mongoose';
 import { afterEach, describe, expect, it } from 'vitest';
-import { SessionModel } from '../src/models/Session.js';
-import { UserModel } from '../src/models/User.js';
+import { prisma } from '../src/config/database.js';
 import { emailDomainAcceptsMail, setDomainResolver, type DomainResolver } from '../src/utils/emailDomain.js';
 import { client, codeFromEmail, createAdmin, outbox, registerStudent, useTestDb } from './helpers.js';
 
@@ -42,16 +40,16 @@ describe('registration', () => {
     const parallel = await Promise.all(Array.from({ length: 5 }, () => client().post('/api/auth/register', body('asha@example.com'))));
     expect(parallel.filter((r) => r.status === 201)).toHaveLength(1); // exactly one wins, the rest are told the email is taken
     expect(parallel.filter((r) => r.status === 409)).toHaveLength(4);
-    expect(await UserModel.countDocuments({ email: 'kiran.rao@example.com' })).toBe(1);
-    expect(await UserModel.countDocuments({ email: 'asha@example.com' })).toBe(1);
+    expect(await prisma.user.count({ where: { email: 'kiran.rao@example.com' } })).toBe(1);
+    expect(await prisma.user.count({ where: { email: 'asha@example.com' } })).toBe(1);
     // A repeat registration sends the owner no email (only the two sign-up verification codes go out).
     const { processEmailQueue } = await import('../src/services/emailWorker.js');
     await processEmailQueue();
     expect(outbox.some((m) => /already have an account|already registered/i.test(m.text))).toBe(false);
     // The database enforces it too, whatever the code does.
-    const idx = await UserModel.collection.indexes();
-    expect(idx.find((i) => i.name === 'user_email_unique')).toMatchObject({ unique: true, key: { email: 1 } });
-    await expect(UserModel.collection.insertOne({ email: 'asha@example.com', name: 'X', role: 'student' })).rejects.toMatchObject({ code: 11000 });
+    const [idx] = await prisma.$queryRaw<Array<{ def: string }>>`SELECT indexdef AS def FROM pg_indexes WHERE indexname = 'user_email_unique'`;
+    expect(idx!.def).toMatch(/UNIQUE INDEX .*\("?email"?\)/);
+    await expect(prisma.$executeRaw`INSERT INTO users (id, email, name, role, "updatedAt") VALUES (object_id(), 'asha@example.com', 'X', 'student', now())`).rejects.toThrow(/unique|23505/i);
   });
 
   it('checks email format, password strength and unknown fields on the server', async () => {
@@ -65,7 +63,7 @@ describe('registration', () => {
       expect(r.status, password).toBe(422);
     }
     expect((await client().post('/api/auth/register', body('kiran@example.com', { role: 'admin' }))).status).toBe(422);
-    expect(await UserModel.countDocuments()).toBe(0);
+    expect(await prisma.user.count()).toBe(0);
   });
 
   it('refuses email domains that cannot receive mail, but never blocks sign-up when DNS is down', async () => {
@@ -75,7 +73,7 @@ describe('registration', () => {
       expect(r.status, email).toBe(422);
       expect(r.body.error.details[0]).toMatchObject({ field: 'email', message: expect.stringMatching(/cannot receive email/) });
     }
-    expect(await UserModel.countDocuments()).toBe(0);
+    expect(await prisma.user.count()).toBe(0);
     expect((await client().post('/api/auth/register', body('kiran@gmail.com'))).status).toBe(201);
     expect(await emailDomainAcceptsMail('x@nomx.in')).toBe(true); // no MX but an address record: mail is possible
     expect(await emailDomainAcceptsMail('x@slow.in')).toBe(true); // DNS timeout: allowed
@@ -83,7 +81,7 @@ describe('registration', () => {
 
   it('stores only an argon2 hash of the password', async () => {
     await client().post('/api/auth/register', body('kiran@example.com'));
-    const u = await UserModel.findOne({ email: 'kiran@example.com' }).select('+passwordHash').lean();
+    const u = await prisma.user.findUnique({ where: { email: 'kiran@example.com' } });
     expect(u!.passwordHash).toMatch(/^\$argon2id\$/);
     expect(JSON.stringify(u)).not.toContain(PASSWORD);
   });
@@ -139,7 +137,7 @@ describe('verification and sign-in', () => {
     expect((await c.get('/api/auth/me')).status).toBe(401);
 
     const again = await registerStudent();
-    await SessionModel.updateMany({ user: new mongoose.Types.ObjectId(again.id) }, { $set: { expiresAt: new Date(Date.now() - 1000) } });
+    await prisma.session.updateMany({ where: { userId: again.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
     const res = await again.c.get('/api/auth/me');
     expect(res.status).toBe(401);
     expect(res.body.error.code).toBe('UNAUTHORIZED');

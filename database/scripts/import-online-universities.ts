@@ -7,9 +7,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Request } from 'express';
-import { connectDatabase, disconnectDatabase } from '../../backend/src/config/database.js';
+import { connectDatabase, disconnectDatabase, prisma } from '../../backend/src/config/database.js';
 import { env } from '../../backend/src/config/env.js';
-import { UserModel } from '../../backend/src/models/User.js';
 import { importOnlineUniversities, type OnlineUniversitiesFile } from './online-universities.lib.js';
 
 const arg = (name: string) => {
@@ -21,11 +20,11 @@ async function main() {
   const apply = process.argv.includes('--apply');
   // npm runs the script from backend/.
   const file = JSON.parse(fs.readFileSync(path.resolve('../database/data/online-universities.json'), 'utf8')) as OnlineUniversitiesFile;
-  await connectDatabase(env.MONGODB_URI, { attempts: 1 });
+  await connectDatabase(env.DATABASE_URL, { attempts: 1 });
   const email = arg('admin');
-  const admin = (await UserModel.findOne({ role: 'admin', permissions: 'catalog.manage', ...(email && { email: email.toLowerCase() }) }).sort({ createdAt: 1 }).lean()) as { _id: unknown; name: string; email: string } | null;
+  const admin = await prisma.user.findFirst({ where: { role: 'admin', permissions: { has: 'catalog.manage' }, ...(email && { email: email.toLowerCase() }) }, orderBy: { createdAt: 'asc' }, select: { id: true, name: true, email: true } });
   if (!admin) throw new Error(email ? 'No admin with catalog permission has that email' : 'No admin with catalog permission exists');
-  const req = { user: { id: String(admin._id), role: 'admin', name: admin.name, email: admin.email }, ip: '', id: 'online-universities-import' } as unknown as Request;
+  const req = { user: { id: admin.id, role: 'admin', name: admin.name, email: admin.email }, ip: '', id: 'online-universities-import' } as unknown as Request;
 
   const reports = await importOnlineUniversities(file, { req, apply });
   for (const r of reports) {

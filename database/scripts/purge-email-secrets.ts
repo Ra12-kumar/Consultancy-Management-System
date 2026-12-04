@@ -6,7 +6,7 @@ import { env } from '../../backend/src/config/env.js';
 import { purgeFinishedSecrets } from '../../backend/src/services/emailWorker.js';
 
 async function main() {
-  await connectDatabase(env.MONGODB_URI, { attempts: 1 });
+  await connectDatabase(env.DATABASE_URL, { attempts: 1 });
   console.error(`Cleared stored links and codes from ${await purgeFinishedSecrets()} finished email record(s).`);
 }
 

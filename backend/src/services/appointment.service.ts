@@ -67,7 +67,7 @@ export async function scheduleAppointment(enquiryId: string, input: { startsAt: 
   const a = legacyAppointment(await prisma.appointment.create({ data: { ...fields, counsellorId: counsellor, enquiryId: e._id, studentId: e.student } })) as unknown as Lean;
   await addEvent(e._id, { type: 'appointment', visibility: 'student', actor: eventActor(req), body: `Counselling session booked for ${fmtIST(input.startsAt)} (${MODES[input.mode]}).` });
   await audit(actorFrom(req), 'appointment.scheduled', { type: 'appointment', id: a._id }, req, { enquiry: enquiryId });
-  await emailStudent(a.toObject() as Lean, 'appointment_scheduled');
+  await emailStudent(a, 'appointment_scheduled');
   if (e.callbackRequest?.requestedAt && !e.callbackRequest.handledAt) await prisma.enquiry.update({ where: { id: e._id }, data: { callbackHandledAt: new Date() } });
   await autoStatus(e, 'COUNSELLING_SCHEDULED', ['NEW', 'CONTACT_PENDING', 'CONTACTED', 'INTERESTED'], eventActor(req), 'Counselling session booked');
   return enquiryDetail(enquiryId);

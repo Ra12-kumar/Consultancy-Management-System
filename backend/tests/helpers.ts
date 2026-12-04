@@ -22,9 +22,9 @@ let tables: string[] = [];
 export function useTestDb() {
   beforeAll(async () => {
     await connectDatabase(env.DATABASE_URL, { attempts: 3 });
-    // Never empty a database that is not a test database.
-    const name = (await prisma.$queryRaw<Array<{ name: string }>>`SELECT current_database() AS name`)[0]?.name;
-    expect(name).toMatch(/_test$/);
+    // Never empty a database that is not a test database: its name ends in _test, or it is an in-memory PGlite.
+    const [db] = await prisma.$queryRaw<Array<{ name: string; version: string }>>`SELECT current_database() AS name, version() AS version`;
+    expect(db!.name.endsWith('_test') || db!.version.includes('(PGlite ')).toBe(true);
     tables = (await prisma.$queryRaw<Array<{ t: string }>>`SELECT tablename AS t FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'`).map((r) => `"${r.t}"`);
   });
   beforeEach(async () => {

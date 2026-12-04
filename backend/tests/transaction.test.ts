@@ -1,27 +1,22 @@
-import mongoose from 'mongoose';
 import { describe, expect, it } from 'vitest';
-import { runAtomically } from '../src/config/database.js';
+import { prisma, runAtomically } from '../src/config/database.js';
 import { useTestDb } from './helpers.js';
 
 useTestDb();
 
-const probe = () => mongoose.connection.db!.collection('tx_probe');
-
 describe('runAtomically', () => {
-  it('rolls every write back on failure when the server supports transactions, and says so when it cannot', async () => {
-    await probe().insertOne({ seed: true });
-    let transactional = false;
+  it('rolls every write back when the work fails, and returns the result when it succeeds', async () => {
+    await prisma.counter.create({ data: { id: 'seed', seq: 1 } });
     await expect(
-      runAtomically(async (session) => {
-        transactional = Boolean(session);
-        await probe().insertOne({ partial: true }, { session });
+      runAtomically(async (tx) => {
+        await tx.counter.create({ data: { id: 'partial', seq: 1 } });
+        await tx.counter.update({ where: { id: 'seed' }, data: { seq: 2 } });
         throw new Error('stop half way');
       }),
     ).rejects.toThrow('stop half way');
-    // A standalone server has no transactions: the caller gets no session and must undo its own writes.
-    expect(await probe().countDocuments({ partial: true })).toBe(transactional ? 0 : 1);
+    // PostgreSQL always has transactions: nothing of the failed work is kept.
+    expect(await prisma.counter.findUnique({ where: { id: 'partial' } })).toBeNull();
+    expect((await prisma.counter.findUnique({ where: { id: 'seed' } }))!.seq).toBe(1);
     expect(await runAtomically(async () => 'done')).toBe('done');
-    const hello = await mongoose.connection.db!.admin().command({ hello: 1 });
-    expect(transactional).toBe(Boolean(hello.setName || hello.msg === 'isdbgrid'));
   });
 });

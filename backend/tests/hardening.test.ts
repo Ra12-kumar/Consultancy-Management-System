@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { UserModel } from '../src/models/User.js';
+import { prisma } from '../src/config/database.js';
 import { scrubRequest, scrubUrl } from '../src/utils/logger.js';
 import { PASSWORD, client, registerStudent, useTestDb } from './helpers.js';
 
@@ -35,7 +35,7 @@ describe('guessing protection', () => {
   it('counts wrong passwords sent in parallel, so they cannot slip past the lockout', async () => {
     const { email } = await registerStudent();
     await Promise.all(Array.from({ length: 6 }, () => client().post('/api/auth/login', { email, password: 'Wrong-pass-999' })));
-    expect((await UserModel.findOne({ email }).select('+failedLogins').lean())!.failedLogins).toBe(6);
+    expect((await prisma.user.findUnique({ where: { email } }))!.failedLogins).toBe(6);
     await Promise.all(Array.from({ length: 4 }, () => client().post('/api/auth/login', { email, password: 'Wrong-pass-999' })));
     const locked = await client().post('/api/auth/login', { email, password: PASSWORD });
     expect(locked.status).toBe(429);

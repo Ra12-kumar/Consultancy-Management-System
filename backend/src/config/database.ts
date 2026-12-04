@@ -11,7 +11,15 @@ export type Db = PrismaClient;
 export type Tx = Prisma.TransactionClient;
 export { Prisma };
 
-const create = (url: string) => new PrismaClient({ adapter: new PrismaPg({ connectionString: url, max: env.DATABASE_POOL_SIZE, connectionTimeoutMillis: 10_000, idleTimeoutMillis: 30_000 }) });
+// Every interactive transaction may wait up to 10 s for a connection and run up to 15 s (Prisma's defaults, 2 s and
+// 5 s, are too short for a remote Neon database: opening a TLS connection, or waking a suspended compute, can take
+// longer, which would fail requests with P2028).
+const TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 15_000 };
+const create = (url: string) =>
+  new PrismaClient({
+    adapter: new PrismaPg({ connectionString: url, max: env.DATABASE_POOL_SIZE, connectionTimeoutMillis: 10_000, idleTimeoutMillis: 30_000 }),
+    transactionOptions: TRANSACTION_OPTIONS,
+  });
 
 // The client every service uses. Prisma connects lazily; connectDatabase() checks that the database answers.
 export let prisma: PrismaClient = create(env.DATABASE_URL);
@@ -48,7 +56,7 @@ export async function connectDatabase(url: string = env.DATABASE_URL, { attempts
 
 // Runs related writes in one transaction: all of them happen, or none.
 export async function runAtomically<T>(work: (tx: Tx) => Promise<T>, { timeoutMs = 15_000 }: { timeoutMs?: number } = {}): Promise<T> {
-  return prisma.$transaction(work, { timeout: timeoutMs, maxWait: 10_000 });
+  return prisma.$transaction(work, { ...TRANSACTION_OPTIONS, timeout: timeoutMs });
 }
 
 export async function disconnectDatabase() {

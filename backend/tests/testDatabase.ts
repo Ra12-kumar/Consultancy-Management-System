@@ -11,9 +11,11 @@ export function testDatabaseUrls() {
   if (!base) throw new Error('Tests need a PostgreSQL database: set DATABASE_URL (or DATABASE_URL_TEST) in the project .env');
   const pooled = new URL(base);
   if (!explicit) pooled.pathname = '/education_consultancy_test';
-  if (!decodeURIComponent(pooled.pathname).endsWith('_test')) throw new Error('The test database name must end in "_test"');
+  // A local in-memory PGlite (fast tests, nothing to lose) is allowed by its address; helpers.ts checks again.
+  const local = ['127.0.0.1', 'localhost'].includes(pooled.hostname);
+  if (!local && !decodeURIComponent(pooled.pathname).endsWith('_test')) throw new Error('The test database name must end in "_test"');
   // Migrations use the direct (non-pooled) Neon host.
   const direct = new URL(pooled.toString());
   direct.hostname = direct.hostname.replace('-pooler', '');
-  return { pooled: pooled.toString(), direct: direct.toString() };
+  return { pooled: pooled.toString(), direct: direct.toString(), local };
 }

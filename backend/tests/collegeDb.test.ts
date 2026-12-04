@@ -161,8 +161,8 @@ describe('official websites (Wikidata)', () => {
   it('prefers a website verified in our directory, and survives a Wikidata failure', async () => {
     const p = await seedPlaces();
     const { college } = await makeCollege({ slug: 'anna', name: 'Anna University, Chennai', location: p.chennai._id, course: p.btech._id });
-    const { CollegeModel } = await import('../src/models/College.js');
-    await CollegeModel.updateOne({ _id: college._id }, { $set: { website: 'https://www.annauniv.edu/' } });
+    const { prisma } = await import('../src/config/database.js');
+    await prisma.college.update({ where: { id: college.id }, data: { website: 'https://www.annauniv.edu/' } });
     stub(() => json({ results: [ANNA] }));
     const wd = wikidata([entity('Q4767563', 'Anna University, Chennai', 'http://www.annauniv.edu')]);
     expect((await search('Anna Univ')).body.data.results[0].website).toEqual({ url: 'https://www.annauniv.edu/', source: 'our directory', reference: null });

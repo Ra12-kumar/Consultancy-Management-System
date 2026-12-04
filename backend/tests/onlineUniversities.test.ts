@@ -1,10 +1,7 @@
 import type { Request } from 'express';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
-import { AuditLogModel } from '../src/models/AuditLog.js';
-import { CollegeModel } from '../src/models/College.js';
-import { CollegeCourseModel } from '../src/models/CollegeCourse.js';
-import { LocationModel } from '../src/models/Location.js';
+import { prisma } from '../src/config/database.js';
 import data from '../../database/data/online-universities.json' with { type: 'json' };
 import { importOnlineUniversities, parseProgramme, type Checker, type OnlineUniversitiesFile } from '../../database/scripts/online-universities.lib.js';
 import { app, createAdmin, useTestDb } from './helpers.js';
@@ -58,7 +55,7 @@ describe('importing the Online UG & PG universities', () => {
     const first = await importOnlineUniversities(subset, { req, check: fakeCheck(), apply: true });
     expect(first).toHaveLength(3);
     expect(first.every((r) => r.action === 'created' && r.published)).toBe(true);
-    expect(await LocationModel.exists({ slug: 'dehradun', kind: 'city' })).toBeTruthy();
+    expect(await prisma.location.findFirst({ where: { slug: 'dehradun', kind: 'city' } })).toBeTruthy();
 
     // Public API: published, with the official website and logo, and online courses only from UGC-DEB.
     const res = await request(app).get('/api/colleges/amity-university-noida');
@@ -68,7 +65,7 @@ describe('importing the Online UG & PG universities', () => {
     expect(college.about).toContain('UGC-DEB lists 18 programmes');
     expect(college.offerings).toHaveLength(18);
     expect(college.offerings.every((o: { mode: string }) => o.mode === 'online')).toBe(true);
-    expect((await CollegeModel.findOne({ slug: 'amity-university-noida' }).lean())!.verificationSource).toContain('deb.ugc.ac.in');
+    expect((await prisma.college.findUnique({ where: { slug: 'amity-university-noida' } }))!.verificationSource).toContain('deb.ugc.ac.in');
 
     // Not in the current online list: published without courses, and the description says so.
     const jgu = (await request(app).get('/api/colleges/op-jindal-global-university')).body.data;
@@ -78,21 +75,21 @@ describe('importing the Online UG & PG universities', () => {
     // Running again updates in place.
     const again = await importOnlineUniversities(subset, { req, check: fakeCheck(), apply: true });
     expect(again.every((r) => r.action === 'updated')).toBe(true);
-    expect(await CollegeModel.countDocuments()).toBe(3);
-    expect(await CollegeCourseModel.countDocuments({ college: college.id })).toBe(18);
-    expect(await AuditLogModel.countDocuments({ action: 'catalog.college_created' })).toBe(3);
+    expect(await prisma.college.count()).toBe(3);
+    expect(await prisma.collegeCourse.count({ where: { collegeId: college.id } })).toBe(18);
+    expect(await prisma.auditLog.count({ where: { action: 'catalog.college_created' } })).toBe(3);
   });
 
   it('updates an existing record with the same name and state instead of adding a second one', async () => {
     const req = await adminReq();
     await importOnlineUniversities(pick('lpu'), { req, check: fakeCheck(), apply: false });
-    expect(await CollegeModel.countDocuments()).toBe(0);
+    expect(await prisma.college.count()).toBe(0);
     // An admin had already added LPU by hand under another slug.
     const lpu = pick('lpu').universities[0]!;
     await importOnlineUniversities({ ...pick('lpu'), universities: [{ ...lpu, slug: 'lpu-by-hand', programmes: [] }] }, { req, check: fakeCheck(), apply: true });
     const [r] = await importOnlineUniversities(pick('lpu'), { req, check: fakeCheck(), apply: true });
     expect(r?.action).toBe('updated');
-    expect(await CollegeModel.countDocuments({ name: 'Lovely Professional University' })).toBe(1);
+    expect(await prisma.college.count({ where: { name: 'Lovely Professional University' } })).toBe(1);
   });
 
   it('skips a university whose official website does not open and leaves out a logo that is not an image', async () => {
@@ -102,8 +99,8 @@ describe('importing the Online UG & PG universities', () => {
     const smu = two.universities.find((u) => u.key === 'smu')!;
     const reports = await importOnlineUniversities(two, { req, check: fakeCheck([gla.website, smu.logoUrl]), apply: true });
     expect(reports.find((r) => r.key === 'gla')).toMatchObject({ action: 'skipped', published: false });
-    expect(await CollegeModel.exists({ slug: gla.slug })).toBeNull();
-    const s = await CollegeModel.findOne({ slug: smu.slug }).lean();
+    expect(await prisma.college.findUnique({ where: { slug: gla.slug } })).toBeNull();
+    const s = await prisma.college.findUnique({ where: { slug: smu.slug } });
     expect(s).toMatchObject({ status: 'published', logoUrl: '' });
   });
 });

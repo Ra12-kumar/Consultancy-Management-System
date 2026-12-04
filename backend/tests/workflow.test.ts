@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { AuditLogModel } from '../src/models/AuditLog.js';
-import { EnquiryEventModel } from '../src/models/Enquiry.js';
+import { prisma } from '../src/config/database.js';
+import { legacyEvent } from '../src/services/legacy.js';
 import { allowedTransitions, reasonRequired } from '../src/services/enquiryWorkflow.js';
 import { processEmailQueue } from '../src/services/emailWorker.js';
 import { enquiryWorld, submitEnquiry } from './enquiryFixtures.js';
@@ -50,10 +50,10 @@ describe('enquiry workflow (API)', () => {
     await w.admin.c.patch(`/api/admin/applications/${appId}`, { status: 'offer_received' });
     expect((await move('SUBMITTED', 'OFFER_RECEIVED')).body.data.status).toBe('OFFER_RECEIVED');
 
-    const events = await EnquiryEventModel.find({ type: 'status_change' }).sort({ createdAt: 1 }).lean();
+    const events = (await prisma.enquiryEvent.findMany({ where: { type: 'status_change' }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] })).map(legacyEvent);
     expect(events.map((e) => `${e.fromStatus}>${e.toStatus}`)).toEqual(['NEW>CONTACTED', 'CONTACTED>SUBMITTED', 'SUBMITTED>OFFER_RECEIVED']);
     expect(events[0]!.actor).toMatchObject({ role: 'admin', name: 'Asha Admin' });
-    expect(await AuditLogModel.countDocuments({ action: 'enquiry.status_changed' })).toBe(3);
+    expect(await prisma.auditLog.count({ where: { action: 'enquiry.status_changed' } })).toBe(3);
 
     // Student sees the student-facing labels and message.
     const mine = (await w.student.c.get(`/api/enquiries/${reference}`)).body.data;

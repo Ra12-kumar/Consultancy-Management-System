@@ -6,7 +6,8 @@ BEGIN
   IF TG_OP = 'UPDATE' AND TG_TABLE_NAME = 'enquiry_events' AND current_setting('app.privacy_redaction', true) = 'on' THEN
     RETURN NEW;
   END IF;
-  RAISE EXCEPTION '% is append-only', TG_TABLE_NAME USING ERRCODE = 'restrict_violation';
+  -- The default error code (P0001) keeps this message intact through Prisma.
+  RAISE EXCEPTION '% is append-only', TG_TABLE_NAME;
 END
 $$;
 

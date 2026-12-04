@@ -95,3 +95,7 @@ Pagination, validation (zod), permissions, rate limits, password hashes (argon2)
 ## Backup
 
 `storage/backups/2026-12-03T16-02-54-605Z/`: 33 collections, 1,058 records, Extended JSON (exact ids and dates), with a manifest of counts, indexes and SHA-256 checksums. `storage/` is git-ignored. The backup holds personal data and password hashes: keep it private and do not share it.
+
+## Status (2026-12-04)
+
+Phases 0–3 are done; phase 4 (cut-over) waits for approval. See `docs/POSTGRES_MIGRATION_REPORT.md`.

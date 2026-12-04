@@ -4,8 +4,15 @@ import ExcelJS from 'exceljs';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { env } from '../src/config/env.js';
-import { CollegeModel } from '../src/models/College.js';
-import { CollegeImportJobModel, DirectoryReviewItemModel } from '../src/models/Directory.js';
+import { prisma } from '../src/config/database.js';
+import { COLLEGE_INCLUDE, legacyCollege } from '../src/services/legacy.js';
+import type { Prisma } from '../src/generated/prisma/client.js';
+
+// A college as the API layer sees it (legacy shape: _id, source, ...).
+const findCollege = async (where: Prisma.CollegeWhereInput) => {
+  const row = await prisma.college.findFirst({ where, include: COLLEGE_INCLUDE });
+  return row && legacyCollege(row);
+};
 import { processImportQueue } from '../src/services/directory/importJob.service.js';
 import { makeCollege, rupees, seedPlaces } from './catalogFixtures.js';
 import { app, client, createAdmin, createLimitedAdmin, ORIGIN, registerStudent, useTestDb } from './helpers.js';
@@ -77,7 +84,7 @@ describe('directory administration access', () => {
     const { c } = await registerStudent();
     expect((await c.patch(`/api/admin/colleges/${college._id}`, { name: 'Hacked' })).status).toBe(403);
     expect((await c.post('/api/admin/fees/preview', {})).status).toBe(403);
-    expect((await CollegeModel.findById(college._id).lean())!.name).toBe('alpha');
+    expect((await findCollege({ id: String(college._id) }))!.name).toBe('alpha');
   });
 });
 
@@ -94,12 +101,12 @@ describe('importing AISHE files', () => {
       expect.objectContaining({ row: 8, code: 'DUPLICATE_IN_FILE' }),
     ]);
 
-    const gac = await CollegeModel.findOne({ aisheCode: 'C-10001' }).lean();
+    const gac = await findCollege({ aisheCode: 'C-10001' });
     expect(gac).toMatchObject({ status: 'published', listingLevel: 'basic', category: 'college', ownership: 'government', state: 'Tamil Nadu', district: 'Chennai', yearEstablished: 1950, areaType: 'urban' });
     expect(gac!.source).toMatchObject({ name: 'AISHE (Ministry of Education)', importer: 'aishe-colleges' });
     // Upper-case state names are resolved to the canonical name; ownership is read from the management column.
-    expect(await CollegeModel.findOne({ aisheCode: 'C-10003' }).lean()).toMatchObject({ state: 'Uttar Pradesh', ownership: 'government_aided', areaType: 'rural' });
-    expect((await CollegeModel.findOne({ aisheCode: 'C-10002' }).lean())!.ownership).toBe('private');
+    expect(await findCollege({ aisheCode: 'C-10003' })).toMatchObject({ state: 'Uttar Pradesh', ownership: 'government_aided', areaType: 'rural' });
+    expect((await findCollege({ aisheCode: 'C-10002' }))!.ownership).toBe('private');
 
     // Public: basic listings are searchable, never with a fee, and fully labelled.
     const res = await request(app).get('/api/colleges?state=uttar-pradesh&sort=name');
@@ -147,7 +154,7 @@ describe('importing AISHE files', () => {
     const binary = await upload(c, Buffer.from([0x00, 0x01, 0x02, 0x03, 0x00]), {}, 'image.bin');
     expect(binary.status).toBe(415);
     expect((await upload(c, await workbook(ROWS), { importer: 'nirf-scraper' })).status).toBe(422);
-    expect(await CollegeImportJobModel.countDocuments()).toBe(0);
+    expect(await prisma.collegeImportJob.count()).toBe(0);
     // A refused file is not kept on disk.
     expect(await stored()).toBe(before);
   });
@@ -155,30 +162,30 @@ describe('importing AISHE files', () => {
   it('updates changed fields on re-import, keeps admin-verified fields and records a conflict for review', async () => {
     const { c } = await createAdmin();
     await runImport(c, await workbook(ROWS.slice(0, 2)));
-    const gac = (await CollegeModel.findOne({ aisheCode: 'C-10001' }).lean())!;
+    const gac = (await findCollege({ aisheCode: 'C-10001' }))!;
     // An admin corrects the name: the field is now locked against imports.
     expect((await c.patch(`/api/admin/colleges/${gac._id}`, { name: 'Government Arts College, Nandanam' })).status).toBe(200);
-    expect((await CollegeModel.findById(gac._id).lean())!.lockedFields).toContain('name');
+    expect((await findCollege({ id: String(gac._id) }))!.lockedFields).toContain('name');
 
     const changed = ROWS.slice(0, 2).map((r) => [...r]);
     changed[0]![2] = 'Govt. Arts College'; // the source's spelling
     changed[1]![5] = '2009'; // a corrected establishment year
     const second = await runImport(c, await workbook(changed));
     expect(second.counts).toMatchObject({ created: 0, updated: 1, unchanged: 1, conflicts: 1 });
-    expect((await CollegeModel.findById(gac._id).lean())!.name).toBe('Government Arts College, Nandanam');
-    expect((await CollegeModel.findOne({ aisheCode: 'C-10002' }).lean())!.yearEstablished).toBe(2009);
+    expect((await findCollege({ id: String(gac._id) }))!.name).toBe('Government Arts College, Nandanam');
+    expect((await findCollege({ aisheCode: 'C-10002' }))!.yearEstablished).toBe(2009);
 
     const reviews = (await c.get('/api/admin/directory/reviews?kind=field_conflict')).body.data;
     expect(reviews).toHaveLength(1);
     expect(reviews[0]).toMatchObject({ field: 'name', currentValue: 'Government Arts College, Nandanam', incomingValue: 'Govt. Arts College', college: { aisheCode: 'C-10001' } });
     // A third import does not pile up another item for the same conflict.
     await runImport(c, await workbook(changed));
-    expect(await DirectoryReviewItemModel.countDocuments({ status: 'open' })).toBe(1);
+    expect(await prisma.directoryReviewItem.count({ where: { status: 'open' } })).toBe(1);
 
     expect((await c.post(`/api/admin/directory/reviews/${reviews[0].id}/resolve`, { action: 'archive_new' })).status).toBe(422);
     const resolved = await c.post(`/api/admin/directory/reviews/${reviews[0].id}/resolve`, { action: 'accept_incoming', note: 'Checked with AISHE' });
     expect(resolved.body.data).toMatchObject({ status: 'resolved', resolution: 'accept_incoming' });
-    expect((await CollegeModel.findById(gac._id).lean())!.name).toBe('Govt. Arts College');
+    expect((await findCollege({ id: String(gac._id) }))!.name).toBe('Govt. Arts College');
     expect((await c.post(`/api/admin/directory/reviews/${reviews[0].id}/resolve`, { action: 'keep_current' })).status).toBe(404);
   });
 
@@ -188,7 +195,7 @@ describe('importing AISHE files', () => {
     const { c } = await createAdmin();
     const job = await runImport(c, await workbook(ROWS.slice(1, 2)));
     expect(job.counts).toMatchObject({ created: 1, duplicates: 1 });
-    const imported = (await CollegeModel.findOne({ aisheCode: 'C-10002' }).lean())!;
+    const imported = (await findCollege({ aisheCode: 'C-10002' }))!;
     expect(imported.status).toBe('needs_review');
     expect((await request(app).get(`/api/colleges/${imported.slug}`)).status).toBe(404);
 
@@ -196,8 +203,8 @@ describe('importing AISHE files', () => {
     expect(item).toMatchObject({ college: { aisheCode: 'C-10002' }, otherCollege: { slug: 'sri-ram' } });
     await c.post(`/api/admin/directory/reviews/${item.id}/resolve`, { action: 'archive_existing' });
     // Nothing is deleted: the hand-entered twin is archived, the AISHE record is published.
-    expect((await CollegeModel.findOne({ slug: 'sri-ram' }).lean())!.status).toBe('archived');
-    expect((await CollegeModel.findById(imported._id).lean())!.status).toBe('published');
+    expect((await findCollege({ slug: 'sri-ram' }))!.status).toBe('archived');
+    expect((await findCollege({ id: String(imported._id) }))!.status).toBe('published');
   });
 
   it('marks records missing from a later full snapshot as stale without deleting them', async () => {
@@ -205,7 +212,7 @@ describe('importing AISHE files', () => {
     await runImport(c, await workbook(ROWS.slice(0, 3)), { fullSnapshot: 'yes' });
     const later = await runImport(c, await workbook(ROWS.slice(0, 2)), { fullSnapshot: 'yes' });
     expect(later.failure).toMatch(/^1 earlier record/);
-    expect(await CollegeModel.countDocuments({ status: 'published' })).toBe(3);
+    expect(await prisma.college.count({ where: { status: 'published' } })).toBe(3);
 
     const stale = (await c.get('/api/admin/directory/stale?reason=not_in_source')).body.data;
     expect(stale.map((s: { aisheCode: string; reason: string }) => [s.aisheCode, s.reason])).toEqual([['C-10003', 'not_in_source']]);
@@ -223,21 +230,21 @@ describe('importing AISHE files', () => {
     await runImport(c, await workbook(ROWS.slice(0, 1)));
     const res = await upload(c, await workbook(ROWS.slice(0, 3)));
     // The stored file disappears before the job runs (e.g. disk problem).
-    const job = (await CollegeImportJobModel.findById(res.body.data.id).lean())!;
+    const job = (await prisma.collegeImportJob.findUnique({ where: { id: res.body.data.id } }))!;
     const file = path.join(env.uploadDir, job.fileKey);
     const saved = await fs.readFile(file);
     await fs.rm(file);
     await processImportQueue();
-    const failed = (await c.get(`/api/admin/college-imports/${job._id}`)).body.data;
+    const failed = (await c.get(`/api/admin/college-imports/${job.id}`)).body.data;
     expect(failed.status).toBe('failed');
     expect(failed.failure).toMatch(/retry/i);
-    expect(await CollegeModel.countDocuments()).toBe(1);
-    expect((await c.post(`/api/admin/college-imports/${job._id}/retry`)).status).toBe(202);
-    expect((await c.post(`/api/admin/college-imports/${job._id}/retry`)).body.error.code).toBe('NOT_RETRYABLE');
+    expect(await prisma.college.count()).toBe(1);
+    expect((await c.post(`/api/admin/college-imports/${job.id}/retry`)).status).toBe(202);
+    expect((await c.post(`/api/admin/college-imports/${job.id}/retry`)).body.error.code).toBe('NOT_RETRYABLE');
 
     await fs.writeFile(file, saved);
     await processImportQueue();
-    const done = (await c.get(`/api/admin/college-imports/${job._id}`)).body.data;
+    const done = (await c.get(`/api/admin/college-imports/${job.id}`)).body.data;
     expect(done).toMatchObject({ status: 'completed', counts: { created: 2, unchanged: 1 } });
     const list = await c.get('/api/admin/college-imports');
     expect(list.body.meta.total).toBe(2);
@@ -306,8 +313,8 @@ describe('college links and images', () => {
     const { college: good } = await makeCollege({ slug: 'good', location: p.noida._id, course: p.btech._id, featured: true });
     const { college: bad } = await makeCollege({ slug: 'bad', location: p.noida._id, course: p.btech._id });
     // Written straight to the database (bypassing admin validation) to prove the output check itself.
-    await CollegeModel.updateOne({ _id: good._id }, { $set: { website: 'http://www.good.edu.in/', coverUrl: 'https://img.good.edu.in/campus.jpg', logoUrl: 'https://img.good.edu.in/logo.png' } });
-    await CollegeModel.updateOne({ _id: bad._id }, { $set: { website: 'javascript:alert(1)', coverUrl: 'http://insecure.example.com/a.jpg', logoUrl: 'data:image/png;base64,AAAA' } });
+    await prisma.college.update({ where: { id: good.id }, data: { website: 'http://www.good.edu.in/', coverUrl: 'https://img.good.edu.in/campus.jpg', logoUrl: 'https://img.good.edu.in/logo.png' } });
+    await prisma.college.update({ where: { id: bad.id }, data: { website: 'javascript:alert(1)', coverUrl: 'http://insecure.example.com/a.jpg', logoUrl: 'data:image/png;base64,AAAA' } });
 
     const cards = (await request(app).get('/api/colleges?sort=name')).body.data;
     expect(cards.find((x: { slug: string }) => x.slug === 'good')).toMatchObject({ website: 'http://www.good.edu.in/', coverUrl: 'https://img.good.edu.in/campus.jpg', logoUrl: 'https://img.good.edu.in/logo.png' });

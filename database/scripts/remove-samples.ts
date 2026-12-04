@@ -5,7 +5,7 @@ import { env } from '../../backend/src/config/env.js';
 import { removeSampleColleges } from '../../backend/src/services/catalog.service.js';
 
 async function main() {
-  await connectDatabase(env.MONGODB_URI, { attempts: 1 });
+  await connectDatabase(env.DATABASE_URL, { attempts: 1 });
   const removed = await removeSampleColleges();
   console.error(`Sample data removed: ${Object.entries(removed).map(([k, n]) => `${n} ${k}`).join(', ')}.`);
 }

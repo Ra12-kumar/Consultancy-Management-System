@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AppointmentModel } from '../src/models/Appointment.js';
+import { prisma } from '../src/config/database.js';
 import { sendAppointmentReminders } from '../src/services/appointment.service.js';
 import { processEmailQueue } from '../src/services/emailWorker.js';
 import { enquiryWorld, submitEnquiry } from './enquiryFixtures.js';
@@ -73,7 +73,7 @@ describe('counselling appointments', () => {
     expect(outbox.filter((m) => m.subject.startsWith('Reminder: counselling session'))).toHaveLength(2);
 
     await w.admin.c.post(`/api/admin/appointments/${apptId}/complete`, { note: 'Discussed B.Tech CSE; private notes' });
-    expect((await AppointmentModel.findById(apptId).lean())!.status).toBe('completed');
+    expect((await prisma.appointment.findUnique({ where: { id: apptId } }))!.status).toBe('completed');
     expect((await w.admin.c.get('/api/admin/appointments?counsellor=me')).body.meta.total).toBe(2);
     expect(JSON.stringify((await w.student.c.get('/api/appointments')).body)).not.toContain('private notes');
   });

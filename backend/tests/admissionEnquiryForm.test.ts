@@ -1,6 +1,7 @@
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
-import { EnquiryModel } from '../src/models/Enquiry.js';
+import { prisma } from '../src/config/database.js';
+import { loadEnquiry } from '../src/services/enquiryAdmin.service.js';
 import { enquiryBody, enquiryWorld } from './enquiryFixtures.js';
 import { app, createLimitedAdmin, registerStudent, useTestDb } from './helpers.js';
 
@@ -33,7 +34,7 @@ describe('admission enquiry form', () => {
     expect(r.body.data).toMatchObject({ status: 'NEW', duplicate: false });
     expect(r.body.data.reference).toMatch(/^ENQ-\d{4}-\d{6}$/);
 
-    const stored = await EnquiryModel.findOne({ reference: r.body.data.reference }).lean();
+    const stored = await loadEnquiry({ reference: r.body.data.reference });
     expect(String(stored!.student)).toBe(w.student.id);
     expect(stored!.studentSnapshot).toMatchObject({ name: 'Priya Sharma', email: w.student.email, qualification: 'class_12', percentage: 88.5, cgpa: null, city: 'Patna', state: 'Bihar' });
     expect(stored!.preferences).toMatchObject({ country: 'India', intake: 'September 2027', counsellingRequest: 'Please call after 6 pm' });
@@ -54,14 +55,14 @@ describe('admission enquiry form', () => {
     for (const extra of [{ email: 'evil@example.com' }, { mobile: '9999999999' }, { name: 'Someone Else' }, { student: w.admin.id }, { studentId: w.admin.id }, { status: 'PENDING_REVIEW' }]) {
       expect((await w.student.c.post('/api/enquiries', form(w, extra))).status, JSON.stringify(extra)).toBe(422);
     }
-    expect(await EnquiryModel.countDocuments()).toBe(0);
+    expect(await prisma.enquiry.count()).toBe(0);
   });
 
   it('keeps a CGPA as a CGPA and checks percentage, CGPA scale and passing year', async () => {
     const w = await enquiryWorld();
     const cgpa = await w.student.c.post('/api/enquiries', form(w, { scoreType: 'cgpa', score: 8.4, cgpaScale: 10 }));
     expect(cgpa.status, JSON.stringify(cgpa.body)).toBe(201);
-    expect((await EnquiryModel.findOne({ reference: cgpa.body.data.reference }).lean())!.studentSnapshot).toMatchObject({ cgpa: 8.4, cgpaScale: 10, percentage: null });
+    expect((await loadEnquiry({ reference: cgpa.body.data.reference }))!.studentSnapshot).toMatchObject({ cgpa: 8.4, cgpaScale: 10, percentage: null });
 
     const bad: Array<[string, object]> = [
       ['percentage over 100', { score: 101 }],
@@ -84,7 +85,7 @@ describe('admission enquiry form', () => {
     const body = form(w);
     const [a, b] = await Promise.all([w.student.c.post('/api/enquiries', body), w.student.c.post('/api/enquiries', body)]);
     expect([a.status, b.status].sort()).toEqual([200, 201]);
-    expect(await EnquiryModel.countDocuments()).toBe(1);
+    expect(await prisma.enquiry.count()).toBe(1);
     const again = await w.student.c.post('/api/enquiries', form(w));
     expect(again.status).toBe(409);
     expect(again.body.error.code).toBe('DUPLICATE_ENQUIRY');
@@ -94,7 +95,7 @@ describe('admission enquiry form', () => {
     const w = await enquiryWorld();
     const r = await w.student.c.post('/api/enquiries', enquiryBody(w));
     expect(r.status, JSON.stringify(r.body)).toBe(201);
-    const stored = await EnquiryModel.findOne({ reference: r.body.data.reference }).lean();
+    const stored = await loadEnquiry({ reference: r.body.data.reference });
     expect(stored!.studentSnapshot).toMatchObject({ city: 'Chennai', percentage: 82 }); // from the profile
   });
 

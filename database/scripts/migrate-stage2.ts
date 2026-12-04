@@ -1,32 +1,25 @@
 // One-off Stage 2 migration (`npm run migrate:stage2`). Explicit only; safe to run more than once.
-// - Colleges from Stage 1 (with `isActive`) get a `status`. Nothing becomes public automatically: active records
-//   become drafts (they still need a city and a verification date before publishing), inactive ones are archived.
 // - The three fictional Stage 1 dev-seed colleges are marked as sample data.
-// - College indexes are brought in line with the model (the obsolete `college_city_listing` index is replaced).
-import mongoose from 'mongoose';
-import { connectDatabase, disconnectDatabase } from '../../backend/src/config/database.js';
+// - Colleges without a city record are linked to a city Location by name where one exists.
+// - Every college summary is rebuilt.
+// (The Stage 1 `isActive` → `status` conversion was done on MongoDB before the move to PostgreSQL; the PostgreSQL
+// schema has only `status`.)
+import { connectDatabase, disconnectDatabase, prisma } from '../../backend/src/config/database.js';
 import { env } from '../../backend/src/config/env.js';
-import { CollegeModel } from '../../backend/src/models/College.js';
-import { LocationModel } from '../../backend/src/models/Location.js';
 import { rebuildAllSummaries } from '../../backend/src/services/catalog.service.js';
 
 const STAGE1_SAMPLES = ['anna-institute-of-technology', 'western-ghats-college-of-engineering', 'deccan-school-of-management'];
 
 async function main() {
-  await connectDatabase(env.MONGODB_URI, { attempts: 1 });
-  const raw = mongoose.connection.db!.collection('colleges');
-  const drafts = await raw.updateMany({ isActive: true, status: { $exists: false } }, { $set: { status: 'draft' }, $unset: { isActive: '' } });
-  const archived = await raw.updateMany({ isActive: false, status: { $exists: false } }, { $set: { status: 'archived' }, $unset: { isActive: '' } });
-  const samples = await raw.updateMany({ slug: { $in: STAGE1_SAMPLES } }, { $set: { isSample: true } });
-  // Link Stage 1 colleges to a city Location by name where one exists (run `npm run seed:catalog` first).
-  let linked = 0;
-  for (const c of await raw.find({ location: { $in: [null, undefined] }, city: { $type: 'string', $ne: '' } }).toArray()) {
-    const city = await LocationModel.findOne({ kind: 'city', name: new RegExp(`^${String(c.city).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') }).lean();
-    if (city) linked += (await raw.updateOne({ _id: c._id }, { $set: { location: city._id } })).modifiedCount;
-  }
-  await CollegeModel.syncIndexes();
+  await connectDatabase(env.DATABASE_URL, { attempts: 1 });
+  const samples = await prisma.college.updateMany({ where: { slug: { in: STAGE1_SAMPLES }, isSample: false }, data: { isSample: true } });
+  // Link colleges to a city Location by name where one exists (run `npm run seed:catalog` first).
+  const linked = await prisma.$executeRaw`
+    UPDATE colleges c SET "locationId" = l.id, "updatedAt" = now()
+    FROM locations l
+    WHERE c."locationId" IS NULL AND c.city <> '' AND l.kind = 'city' AND lower(l.name) = lower(c.city)`;
   const rebuilt = await rebuildAllSummaries();
-  console.error(`Stage 2 migration: ${drafts.modifiedCount} to draft, ${archived.modifiedCount} archived, ${samples.modifiedCount} marked as sample, ${linked} linked to a city, ${rebuilt} summaries rebuilt.`);
+  console.error(`Stage 2 migration: ${samples.count} marked as sample, ${linked} linked to a city, ${rebuilt} summaries rebuilt.`);
 }
 
 main()

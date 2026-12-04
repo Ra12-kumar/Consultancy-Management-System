@@ -2,12 +2,9 @@
 // named "Sample …", stored with isSample: true, shown with a "Sample data – not a real institution" badge, never
 // given accreditation, rankings or placement claims, and removable with `npm run seed:remove-samples`.
 // Fees are illustrative round numbers, not any institution's real fees.
-import { CollegeModel } from '../../backend/src/models/College.js';
-import { CollegeCourseModel } from '../../backend/src/models/CollegeCourse.js';
-import { CollegeFeeModel } from '../../backend/src/models/CollegeFee.js';
-import { CourseModel } from '../../backend/src/models/Course.js';
-import { LocationModel } from '../../backend/src/models/Location.js';
-import { ScholarshipModel } from '../../backend/src/models/Scholarship.js';
+import { prisma } from '../../backend/src/config/database.js';
+import { normalizeName } from '../../backend/src/models/College.js';
+import { asJson } from '../../backend/src/services/legacy.js';
 import { refreshCollegeSummary } from '../../backend/src/services/catalog.service.js';
 import { calculateFee, storedTotals, type FeeComponent } from '../../backend/src/services/feeCalculator.js';
 
@@ -83,56 +80,88 @@ const SAMPLE_SOURCE = 'SAMPLE – illustrative figures only, not real fees';
 export const SAMPLE_ACADEMIC_YEAR = '2026-27';
 
 // Non-destructive: everything is inserted only when missing (by slug / offering); nothing is updated or deleted.
+// Each "insert if missing" relies on the unique keys, so running the seed twice (or twice at once) adds nothing.
+async function insertIfMissing<T>(find: () => Promise<T | null>, create: () => Promise<T>): Promise<{ row: T; added: boolean }> {
+  const existing = await find();
+  if (existing) return { row: existing, added: false };
+  try {
+    return { row: await create(), added: true };
+  } catch (err) {
+    // Another run inserted it first.
+    const again = await find();
+    if (again) return { row: again, added: false };
+    throw err;
+  }
+}
+
 export async function seedCatalog() {
   const counts = { locations: 0, courses: 0, colleges: 0, offerings: 0, fees: 0, scholarships: 0 };
-  const loc = new Map<string, unknown>();
+  const loc = new Map<string, string>();
   for (const [slug, name, kind, parents] of LOCATIONS) {
-    const r = await LocationModel.updateOne({ slug }, { $setOnInsert: { slug, name, kind, parents: parents.map((p) => loc.get(p)), sortOrder: LOCATIONS.findIndex((l) => l[0] === slug) } }, { upsert: true });
-    counts.locations += r.upsertedCount;
-    loc.set(slug, (await LocationModel.findOne({ slug }).select('_id').lean())!._id);
+    const r = await insertIfMissing(
+      () => prisma.location.findUnique({ where: { slug }, select: { id: true } }),
+      () =>
+        prisma.location.create({
+          data: {
+            slug,
+            name,
+            kind,
+            sortOrder: LOCATIONS.findIndex((l) => l[0] === slug),
+            parents: { create: parents.map((p, position) => ({ parentId: loc.get(p)!, position })) },
+          },
+          select: { id: true },
+        }),
+    );
+    counts.locations += Number(r.added);
+    loc.set(slug, r.row.id);
   }
-  const courses = new Map<string, { _id: unknown; months: number }>();
+  const courses = new Map<string, { id: string; months: number }>();
   for (const [slug, name, level, category, months] of COURSES) {
-    const r = await CourseModel.updateOne({ slug }, { $setOnInsert: { slug, name, level, category, typicalDurationMonths: months, sortOrder: COURSES.findIndex((c) => c[0] === slug) } }, { upsert: true });
-    counts.courses += r.upsertedCount;
-    const c = (await CourseModel.findOne({ slug }).lean())!;
-    courses.set(slug, { _id: c._id, months: c.typicalDurationMonths ?? months });
+    const r = await insertIfMissing(
+      () => prisma.course.findUnique({ where: { slug } }),
+      () => prisma.course.create({ data: { slug, name, level, category, typicalDurationMonths: months, sortOrder: COURSES.findIndex((c) => c[0] === slug) } }),
+    );
+    counts.courses += Number(r.added);
+    courses.set(slug, { id: r.row.id, months: r.row.typicalDurationMonths ?? months });
   }
   for (const s of SAMPLES) {
-    const r = await CollegeModel.updateOne(
-      { slug: s.slug },
-      {
-        $setOnInsert: {
-          slug: s.slug,
-          name: s.name,
-          type: s.type,
-          status: 'published',
-          isSample: true,
-          featured: Boolean(s.featured),
-          location: loc.get(s.city),
-          about: 'This is a fictional sample college used to demonstrate the directory. It is not a real institution, and its courses and fees are illustrative only.',
-          admissionProcess: 'Sample: apply online, submit documents, attend counselling, pay the admission fee to confirm the seat.',
-          verificationSource: 'Sample data',
-        },
-      },
-      { upsert: true },
+    const r = await insertIfMissing(
+      () => prisma.college.findUnique({ where: { slug: s.slug } }),
+      () =>
+        prisma.college.create({
+          data: {
+            slug: s.slug,
+            name: s.name,
+            normalizedName: normalizeName(s.name),
+            type: s.type,
+            status: 'published',
+            isSample: true,
+            featured: Boolean(s.featured),
+            locationId: loc.get(s.city) ?? null,
+            about: 'This is a fictional sample college used to demonstrate the directory. It is not a real institution, and its courses and fees are illustrative only.',
+            admissionProcess: 'Sample: apply online, submit documents, attend counselling, pay the admission fee to confirm the seat.',
+            verificationSource: 'Sample data',
+          },
+        }),
     );
-    counts.colleges += r.upsertedCount;
-    const college = (await CollegeModel.findOne({ slug: s.slug }).lean())!;
+    counts.colleges += Number(r.added);
+    const college = r.row;
     // Only fill in offerings and fees for colleges that are still sample records.
     if (!college.isSample) continue;
     for (const o of s.offers) {
       const course = courses.get(o.course)!;
       const months = o.months ?? course.months;
-      const key = { college: college._id, course: course._id, specialization: o.specialization ?? '' };
-      const or = await CollegeCourseModel.updateOne(
-        key,
-        { $setOnInsert: { ...key, durationMonths: months, minPercentage: o.minPct ?? null, entranceExams: o.exams ?? [], eligibilityText: o.minPct ? `Sample: at least ${o.minPct}% in the qualifying examination.` : 'Sample: pass in the qualifying examination.' } },
-        { upsert: true },
+      const key = { collegeId: college.id, courseId: course.id, specialization: o.specialization ?? '' };
+      const or = await insertIfMissing(
+        () => prisma.collegeCourse.findUnique({ where: { collegeId_courseId_specialization: key } }),
+        () =>
+          prisma.collegeCourse.create({
+            data: { ...key, durationMonths: months, minPercentage: o.minPct ?? null, entranceExams: o.exams ?? [], eligibilityText: o.minPct ? `Sample: at least ${o.minPct}% in the qualifying examination.` : 'Sample: pass in the qualifying examination.' },
+          }),
       );
-      counts.offerings += or.upsertedCount;
-      const offering = (await CollegeCourseModel.findOne(key).lean())!;
-      if (await CollegeFeeModel.exists({ collegeCourse: offering._id })) continue;
+      counts.offerings += Number(or.added);
+      const offering = or.row;
+      if (await prisma.collegeFee.findFirst({ where: { collegeCourseId: offering.id }, select: { id: true } })) continue;
       const components: FeeComponent[] = [
         { key: 'tuition', amountMinor: R(o.tuition), frequency: 'per_year' },
         { key: 'registration', amountMinor: R(5000), frequency: 'one_time' },
@@ -142,25 +171,27 @@ export async function seedCatalog() {
       ];
       const consultancyServiceChargeMinor = R(10000);
       const b = calculateFee({ components, durationMonths: offering.durationMonths, consultancyServiceChargeMinor });
-      await CollegeFeeModel.create({
-        collegeCourse: offering._id,
-        college: college._id,
-        course: course._id,
-        academicYear: SAMPLE_ACADEMIC_YEAR,
-        intake: 'July',
-        components,
-        consultancyServiceChargeMinor,
-        sourceRef: SAMPLE_SOURCE,
-        notes: 'Sample data – illustrative only.',
-        status: 'published',
-        version: 1,
-        durationMonths: offering.durationMonths,
-        ...storedTotals(b),
-        publishedAt: new Date(),
+      await prisma.collegeFee.create({
+        data: {
+          collegeCourseId: offering.id,
+          collegeId: college.id,
+          courseId: course.id,
+          academicYear: SAMPLE_ACADEMIC_YEAR,
+          intake: 'July',
+          components: asJson(components),
+          consultancyServiceChargeMinor,
+          sourceRef: SAMPLE_SOURCE,
+          notes: 'Sample data – illustrative only.',
+          status: 'published',
+          version: 1,
+          durationMonths: offering.durationMonths,
+          ...storedTotals(b),
+          publishedAt: new Date(),
+        },
       });
       counts.fees += 1;
     }
-    await refreshCollegeSummary(college._id);
+    await refreshCollegeSummary(college.id);
   }
   counts.scholarships = await seedSampleScholarships(loc, courses);
   return counts;
@@ -168,46 +199,73 @@ export async function seedCatalog() {
 
 // Fictional scholarships (one of each provider type), labelled and removable like the sample colleges.
 // No real scheme, amount or criteria is implied; the government example links to example.org on purpose.
-async function seedSampleScholarships(loc: Map<string, unknown>, courses: Map<string, { _id: unknown }>) {
+async function seedSampleScholarships(loc: Map<string, string>, courses: Map<string, { id: string }>) {
   const year = new Date().getFullYear();
   const deadline = new Date(Date.UTC(year + 1, 6, 31));
-  const college = async (slug: string) => (await CollegeModel.findOne({ slug, isSample: true }).select('_id').lean())?._id ?? null;
+  const college = async (slug: string) => (await prisma.college.findFirst({ where: { slug, isSample: true }, select: { id: true } }))?.id ?? null;
   const common = { status: 'published', isSample: true, academicYear: SAMPLE_ACADEMIC_YEAR, applicationDeadline: deadline, sourceRef: 'SAMPLE – illustrative only', lastVerifiedAt: null };
-  const list = [
+  type Sample = {
+    slug: string; name: string; providerType: string; providerName?: string; collegeId: string | null; description: string;
+    benefit: { type: string; value: number; maxMinor: number | null; description: string };
+    eligibility: { courses: string[]; minPercentage: number; maxFamilyIncomeMinor: number | null; states: string[]; categories: string[]; genders: string[]; notes: string };
+    documentsRequired: string[]; officialUrl?: string;
+  };
+  const list: Sample[] = [
     {
-      slug: 'sample-merit-scholarship-pune', name: 'Sample Merit Scholarship (Sample Institute of Technology, Pune)', providerType: 'college', college: await college('sample-institute-of-technology-pune'),
+      slug: 'sample-merit-scholarship-pune', name: 'Sample Merit Scholarship (Sample Institute of Technology, Pune)', providerType: 'college', collegeId: await college('sample-institute-of-technology-pune'),
       description: 'A fictional merit scholarship used to demonstrate the system. Not a real offer.',
       benefit: { type: 'tuition_percent', value: 25, maxMinor: R(50000), description: '25% of tuition, up to ₹50,000 a year (sample)' },
-      eligibility: { courses: [courses.get('btech-be')!._id], minPercentage: 85, maxFamilyIncomeMinor: null, states: [], categories: [], genders: [], notes: '' },
+      eligibility: { courses: [courses.get('btech-be')!.id], minPercentage: 85, maxFamilyIncomeMinor: null, states: [], categories: [], genders: [], notes: '' },
       documentsRequired: ['Class 12 marksheet'],
     },
     {
-      slug: 'sample-need-based-grant-greater-noida', name: 'Sample Need-based Grant (Sample University, Greater Noida)', providerType: 'college', college: await college('sample-university-greater-noida'),
+      slug: 'sample-need-based-grant-greater-noida', name: 'Sample Need-based Grant (Sample University, Greater Noida)', providerType: 'college', collegeId: await college('sample-university-greater-noida'),
       description: 'A fictional need-based grant used to demonstrate the system. Not a real offer.',
       benefit: { type: 'fixed_amount', value: R(40000), maxMinor: null, description: '₹40,000 towards first-year fees (sample)' },
       eligibility: { courses: [], minPercentage: 60, maxFamilyIncomeMinor: R(600000), states: [], categories: [], genders: [], notes: '' },
       documentsRequired: ['Family income certificate', 'Class 12 marksheet'],
     },
     {
-      slug: 'sample-edupath-service-charge-waiver', name: 'Sample Udaan Service Charge Waiver', providerType: 'consultancy', providerName: 'Udaan (sample)', college: null,
+      slug: 'sample-edupath-service-charge-waiver', name: 'Sample Udaan Service Charge Waiver', providerType: 'consultancy', providerName: 'Udaan (sample)', collegeId: null,
       description: 'A fictional consultancy offer used to demonstrate the system: half of the consultancy service charge waived.',
       benefit: { type: 'service_charge_percent', value: 50, maxMinor: null, description: '50% off the Udaan service charge (sample)' },
       eligibility: { courses: [], minPercentage: 75, maxFamilyIncomeMinor: null, states: [], categories: [], genders: [], notes: '' },
       documentsRequired: [],
     },
     {
-      slug: 'sample-state-merit-scheme', name: 'Sample State Merit Scheme (illustrative)', providerType: 'government', providerName: 'Sample state department (fictional)', college: null,
+      slug: 'sample-state-merit-scheme', name: 'Sample State Merit Scheme (illustrative)', providerType: 'government', providerName: 'Sample state department (fictional)', collegeId: null,
       description: 'A fictional government-style scheme used to demonstrate eligibility rules. Not a real scheme; the link is a placeholder.',
       benefit: { type: 'fixed_amount', value: R(25000), maxMinor: null, description: '₹25,000 a year (sample)' },
-      eligibility: { courses: [], minPercentage: 60, maxFamilyIncomeMinor: R(250000), states: [loc.get('tamil-nadu')], categories: ['sc', 'st', 'obc'], genders: [], notes: 'Sample criteria only.' },
+      eligibility: { courses: [], minPercentage: 60, maxFamilyIncomeMinor: R(250000), states: [loc.get('tamil-nadu')!], categories: ['sc', 'st', 'obc'], genders: [], notes: 'Sample criteria only.' },
       documentsRequired: ['Caste certificate', 'Income certificate', 'Domicile certificate'],
       officialUrl: 'https://example.org/sample-state-merit-scheme',
     },
   ];
   let added = 0;
-  for (const sch of list) {
-    const r = await ScholarshipModel.updateOne({ slug: sch.slug }, { $setOnInsert: { ...common, ...sch } }, { upsert: true });
-    added += r.upsertedCount;
+  for (const { benefit, eligibility, ...sch } of list) {
+    const r = await insertIfMissing(
+      () => prisma.scholarship.findUnique({ where: { slug: sch.slug }, select: { id: true } }),
+      () =>
+        prisma.scholarship.create({
+          data: {
+            ...common,
+            ...sch,
+            benefitType: benefit.type,
+            benefitValue: benefit.value,
+            benefitMaxMinor: benefit.maxMinor,
+            benefitDescription: benefit.description,
+            eligibilityMinPercentage: eligibility.minPercentage,
+            eligibilityMaxFamilyIncomeMinor: eligibility.maxFamilyIncomeMinor,
+            eligibilityCategories: eligibility.categories,
+            eligibilityGenders: eligibility.genders,
+            eligibilityNotes: eligibility.notes,
+            eligibilityCourses: { create: eligibility.courses.map((courseId, position) => ({ courseId, position })) },
+            eligibilityStates: { create: eligibility.states.map((locationId, position) => ({ locationId, position })) },
+          },
+          select: { id: true },
+        }),
+    );
+    added += Number(r.added);
   }
   return added;
 }

@@ -6,7 +6,7 @@ import type { Response } from 'express';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { setMailTransport } from '../src/config/mail.js';
-import { EmailDeliveryModel } from '../src/models/EmailDelivery.js';
+import { prisma } from '../src/config/database.js';
 import { enqueueEmail } from '../src/services/email.service.js';
 import { MAX_ATTEMPTS, processEmailQueue, purgeFinishedSecrets } from '../src/services/emailWorker.js';
 import { sendFile } from '../src/services/files.service.js';
@@ -28,7 +28,7 @@ describe('sign-in from another website', () => {
 
 describe('emailed links and codes', () => {
   const queue = () => enqueueEmail({ to: 'meera@example.com', template: 'verify_email', params: { name: 'Meera' }, secretParams: { link: 'http://localhost:3000/verify-email?token=SECRET' }, dedupeKey: 'secret:1' });
-  const stored = async () => (await EmailDeliveryModel.findOne().select('+secretParams').lean())!;
+  const stored = async () => (await prisma.emailDelivery.findFirst())!;
 
   it('are deleted once the email is sent', async () => {
     await queue();
@@ -57,12 +57,12 @@ describe('emailed links and codes', () => {
   });
 
   it('can be purged from finished emails stored earlier, leaving waiting ones alone', async () => {
-    await EmailDeliveryModel.create([
+    await prisma.emailDelivery.createMany({ data: [
       { to: 'a@example.com', template: 'reset_password', subject: 's', secretParams: 'old', status: 'sent', dedupeKey: 'old:1' },
       { to: 'b@example.com', template: 'reset_password', subject: 's', secretParams: 'waiting', status: 'queued', dedupeKey: 'old:2' },
-    ]);
+    ] });
     expect(await purgeFinishedSecrets()).toBe(1);
-    expect((await EmailDeliveryModel.find().sort({ to: 1 }).select('+secretParams').lean()).map((d) => d.secretParams)).toEqual([null, 'waiting']);
+    expect((await prisma.emailDelivery.findMany({ orderBy: { to: 'asc' } })).map((d) => d.secretParams)).toEqual([null, 'waiting']);
   });
 });
 

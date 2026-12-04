@@ -1,7 +1,6 @@
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
-import { AuditLogModel } from '../src/models/AuditLog.js';
-import { SiteSettingsModel } from '../src/models/Content.js';
+import { prisma } from '../src/config/database.js';
 import { app, createAdmin, createLimitedAdmin, useTestDb } from './helpers.js';
 
 useTestDb();
@@ -29,10 +28,10 @@ describe('Admin → Contact information', () => {
     expect((await request(app).get('/api/site')).body.data.organisation).toMatchObject({ name: '', contactPerson: '', mapsUrl: '', linkedin: '' });
     const res = await c.put('/api/admin/settings/site', { organisation: details });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    const stored = await SiteSettingsModel.findById('site').lean();
+    const stored = await prisma.siteSettings.findUnique({ where: { id: 'site' } });
     expect(stored!.organisation).toMatchObject({ ...details, supportEmail: 'info@example.com' });
     expect((await request(app).get('/api/site')).body.data.organisation).toMatchObject({ ...details, supportEmail: 'info@example.com' });
-    expect(await AuditLogModel.exists({ action: 'settings.organisation_updated' })).toBeTruthy();
+    expect(await prisma.auditLog.findFirst({ where: { action: 'settings.organisation_updated' } })).toBeTruthy();
 
     // A partial save changes only what was sent; an empty value clears a field.
     await c.put('/api/admin/settings/site', { organisation: { contactPerson: 'Ravi Kumar', youtube: '' } });
@@ -57,7 +56,7 @@ describe('Admin → Contact information', () => {
     for (const k of Object.keys(bad)) expect(fields, k).toContain(k);
     // Unknown fields are refused too, and nothing was stored.
     expect((await c.put('/api/admin/settings/site', { organisation: { tiktok: 'https://tiktok.com/@x' } })).status).toBe(422);
-    expect(await SiteSettingsModel.findById('site').lean()).toBeNull();
+    expect(await prisma.siteSettings.findUnique({ where: { id: 'site' } })).toBeNull();
     // Google Maps links in their usual forms are accepted.
     for (const mapsUrl of ['https://www.google.com/maps/place/Example', 'https://maps.google.com/?q=28.5,77.3', 'https://goo.gl/maps/abc', 'https://maps.app.goo.gl/xyz']) {
       expect((await c.put('/api/admin/settings/site', { organisation: { mapsUrl } })).status, mapsUrl).toBe(200);
