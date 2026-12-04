@@ -1,5 +1,5 @@
 # Continuous integration: every push and pull request runs lint, type checks, unit/API tests and production builds,
-# then the browser end-to-end tests. Uses a throwaway MongoDB service; no secrets are needed (email is log-only and
+# then the browser end-to-end tests. Uses a throwaway PostgreSQL service; no secrets are needed (email is log-only and
 # online payments stay off in CI).
 name: CI
 
@@ -21,12 +21,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
-      mongo:
-        image: mongo:7
-        ports: ["27017:27017"]
+      postgres:
+        image: postgres:18-alpine
+        ports: ["5432:5432"]
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: education_consultancy_test
         options: >-
-          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok'"
-          --health-interval 10s --health-timeout 5s --health-retries 10
+          --health-cmd "pg_isready -U ci" --health-interval 10s --health-timeout 5s --health-retries 10
       redis:
         image: redis:7-alpine
         ports: ["6379:6379"]
@@ -37,8 +40,9 @@ jobs:
       REDIS_URL_TEST: redis://127.0.0.1:6379/15
       # Settings for the build and tests (no real secrets; tests set their own values).
       SESSION_SECRET: ci-session-secret-that-is-long-enough-0123456789
-      MONGODB_URI: mongodb://127.0.0.1:27017/education_consultancy_ci
-      MONGODB_URI_TEST: mongodb://127.0.0.1:27017/education_consultancy_test
+      # Throwaway CI database (the tests apply the migrations and empty it; its name must end in _test).
+      DATABASE_URL: postgresql://ci:ci-only-password@127.0.0.1:5432/education_consultancy_test
+      DATABASE_URL_TEST: postgresql://ci:ci-only-password@127.0.0.1:5432/education_consultancy_test
       NEXT_TELEMETRY_DISABLED: "1"
     steps:
       - uses: actions/checkout@v4
@@ -47,6 +51,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: npm run prisma:generate
       - run: npm run lint
       - run: npm run typecheck
       # Unit and API tests with coverage (backend and frontend); the summary is kept with the run.
@@ -70,14 +75,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
-      mongo:
-        image: mongo:7
-        ports: ["27017:27017"]
+      postgres:
+        image: postgres:18-alpine
+        ports: ["5432:5432"]
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: education_consultancy_e2e
         options: >-
-          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok'"
-          --health-interval 10s --health-timeout 5s --health-retries 10
+          --health-cmd "pg_isready -U ci" --health-interval 10s --health-timeout 5s --health-retries 10
     env:
-      E2E_MONGODB_URI: mongodb://127.0.0.1:27017/education_consultancy_e2e
+      E2E_DATABASE_URL: postgresql://ci:ci-only-password@127.0.0.1:5432/education_consultancy_e2e
       NEXT_TELEMETRY_DISABLED: "1"
     steps:
       - uses: actions/checkout@v4
@@ -86,6 +94,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: npm run prisma:generate
       - run: npx playwright install --with-deps chromium
       - run: npm run e2e
       - name: Upload the test report
