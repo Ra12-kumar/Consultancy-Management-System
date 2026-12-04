@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { Alert, Badge, EmptyState } from "@/components/ui/Feedback";
 import { LoadState, PageTitle } from "@/features/admin/shared";
 import { useApiData } from "@/hooks/useApiData";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { api, apiGet, fieldErrors } from "@/services/api";
 import type { FeaturedCollege } from "@/types/catalog";
 import { move } from "./CollegeGallery";
@@ -25,9 +26,10 @@ function FeaturedEditor({ initial }: { initial: FeaturedCollege[] }) {
   const [q, setQ] = useState("");
   const [drag, setDrag] = useState<number | null>(null);
   const [state, setState] = useState<{ busy: boolean; tone?: "success" | "error"; text?: string }>({ busy: false });
+  const term = useDebouncedValue(q.trim());
   const search = useApiData(
-    async (signal) => (q.trim().length < 2 ? [] : (await api<Pick[]>("GET", `/admin/colleges?q=${encodeURIComponent(q.trim())}&limit=8`, { signal })).data),
-    [q],
+    async (signal) => (term.length < 2 ? [] : (await api<Pick[]>("GET", `/admin/colleges?q=${encodeURIComponent(term)}&limit=8`, { signal })).data),
+    [term],
   );
   const dirty = list.map((c) => c.id).join() !== initial.map((c) => c.id).join();
 

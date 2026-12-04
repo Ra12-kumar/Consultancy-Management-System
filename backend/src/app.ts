@@ -9,7 +9,8 @@ import { env } from './config/env.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 import { apiLimiter } from './middleware/rateLimits.js';
 import { apiRouter, openApiDocument } from './routes/index.js';
-import { logger } from './utils/logger.js';
+import { logger, scrubRequest } from './utils/logger.js';
+import { metricsHandler, metricsMiddleware } from './utils/metrics.js';
 
 export function createApp() {
   const app = express();
@@ -24,17 +25,23 @@ export function createApp() {
     (req as express.Request & { id: string }).id = id;
     next();
   });
-  app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => req.url?.startsWith('/api/health') ?? false } }));
+  app.use(pinoHttp({ logger, serializers: { req: scrubRequest }, autoLogging: { ignore: (req) => /^\/api(\/v1)?\/health/.test(req.url ?? '') } }));
   app.use(helmet());
   // Only this project's own frontend origins may call the API from a browser.
   app.use(cors({ origin: (origin, cb) => cb(null, !origin || env.CORS_ORIGINS.includes(origin) ? origin ?? false : false), credentials: true }));
   // The raw body is kept for the Razorpay webhook only (its signature covers the exact bytes).
-  app.use(express.json({ limit: '100kb', verify: (req, _res, buf) => { if ((req as express.Request).originalUrl?.startsWith('/api/payments/webhook')) (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf); } }));
+  app.use(express.json({ limit: '100kb', verify: (req, _res, buf) => { if (/^\/api(\/v1)?\/payments\/webhook/.test((req as express.Request).originalUrl ?? '')) (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf); } }));
   app.use(express.urlencoded({ extended: false, limit: '100kb' }));
   app.use(cookieParser());
 
+  // Prometheus scrape endpoint: bearer-token protected and absent (404) unless METRICS_TOKEN is set.
+  app.get('/api/metrics', metricsHandler);
+  app.use(metricsMiddleware);
+
   // Overall per-IP limit (shared by every API instance through Redis when REDIS_URL is set).
   app.use('/api', apiLimiter);
+  // /api/v1 is the versioned address; /api stays as an alias of version 1 for the web app and existing clients.
+  app.use('/api/v1', apiRouter);
   app.use('/api', apiRouter);
 
   // API documentation generated from the route table (on outside production unless API_DOCS=false).

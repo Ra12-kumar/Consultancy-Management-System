@@ -1,9 +1,7 @@
 import crypto from 'node:crypto';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
-import { AuditLogModel } from '../src/models/AuditLog.js';
-import { EmailDeliveryModel } from '../src/models/EmailDelivery.js';
-import { PaymentModel } from '../src/models/Content.js';
+import { prisma } from '../src/config/database.js';
 import { renderEmail, setTemplateOverrides } from '../src/services/emailTemplates.js';
 import { processEmailQueue } from '../src/services/emailWorker.js';
 import { setRazorpayClient } from '../src/services/payment.service.js';
@@ -58,7 +56,7 @@ describe('two-step sign-in (TOTP)', () => {
     // Turning it off needs the password and a code.
     expect((await c.post('/api/auth/mfa/disable', { password: 'wrong-pass-123', code: recovery[1]! })).body.error.code).toBe('WRONG_PASSWORD');
     expect((await c.post('/api/auth/mfa/disable', { password: PASSWORD, code: recovery[1]! })).body.data.user.mfaEnabled).toBe(false);
-    expect(await AuditLogModel.countDocuments({ action: { $in: ['auth.mfa_enabled', 'auth.mfa_disabled'] } })).toBe(2);
+    expect(await prisma.auditLog.count({ where: { action: { in: ['auth.mfa_enabled', 'auth.mfa_disabled'] } } })).toBe(2);
     const students = await registerStudent();
     expect((await students.c.post('/api/auth/mfa/setup')).status).toBe(403);
   });
@@ -108,7 +106,7 @@ describe('settings, templates, pages and announcements', () => {
     const verified = await registerStudent();
     const unverified = await registerStudent({ verify: false, name: 'Neha Verma' });
     outbox.length = 0;
-    await EmailDeliveryModel.deleteMany({});
+    await prisma.emailDelivery.deleteMany({});
     expect((await c.post('/api/admin/announcements', { title: 'Office closed', body: 'x', audience: 'public', sendEmail: true })).status).toBe(422);
     const a = await c.post('/api/admin/announcements', { title: 'Counselling week', body: 'Free sessions all week.', audience: 'students_verified', sendEmail: true });
     expect(a.status, JSON.stringify(a.body)).toBe(201);
@@ -174,6 +172,26 @@ describe('payments (consultancy service charge via Razorpay)', () => {
     expect((await w.student.c.get(`/api/enquiries/${(await w.student.c.get('/api/enquiries')).body.data[0].reference}`)).body.data.timeline.some((t: { body: string }) => t.body.startsWith('Payment received'))).toBe(true);
   });
 
+  it('money received for a cancelled request is recorded and the payments admins are told, once', async () => {
+    const w = await enquiryWorld();
+    const { id } = await submitEnquiry(w);
+    stub();
+    const created = (await w.admin.c.post(`/api/admin/enquiries/${id}/payments`, { amountMinor: 500_000 })).body.data;
+    const orderId = (await w.student.c.post(`/api/payments/${created.reference}/order`)).body.data.orderId;
+    expect((await w.admin.c.post(`/api/admin/payments/${created.id}/cancel`)).status).toBe(200);
+    const body = JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: { id: 'pay_late', order_id: orderId } } } });
+    const send = () => request(app).post('/api/payments/webhook').set('Content-Type', 'application/json').set('x-razorpay-signature', sign(HOOK, body)).send(body);
+    expect((await send()).status).toBe(200);
+    expect((await send()).status).toBe(200);
+    const checkout = await w.student.c.post(`/api/payments/${created.reference}/verify`, { razorpay_order_id: orderId, razorpay_payment_id: 'pay_late', razorpay_signature: sign(KEY, `${orderId}|pay_late`) });
+    expect(checkout.status).toBe(409);
+    expect(checkout.body.error.code).toBe('PAYMENT_CANCELLED');
+    expect(await prisma.payment.findUnique({ where: { reference: created.reference } })).toMatchObject({ status: 'cancelled', razorpayPaymentId: 'pay_late', failureReason: expect.stringMatching(/refund/i) });
+    expect(await prisma.auditLog.count({ where: { action: 'payment.received_after_cancel' } })).toBe(1);
+    await processEmailQueue();
+    expect(outbox.filter((m) => m.to === w.admin.email && m.subject.includes(created.reference) && m.subject.includes('cancelled'))).toHaveLength(1);
+  });
+
   it('webhooks are verified on the raw body and are idempotent', async () => {
     const w = await enquiryWorld();
     const { id } = await submitEnquiry(w);
@@ -185,11 +203,13 @@ describe('payments (consultancy service charge via Razorpay)', () => {
     expect((await send('b'.repeat(64))).status).toBe(400);
     expect((await send(sign(HOOK, body))).body.data.handled).toBe(true);
     expect((await send(sign(HOOK, body))).status).toBe(200);
-    const p = await PaymentModel.findOne({ reference: ref }).lean();
+    // The versioned address verifies the same raw bytes.
+    expect((await request(app).post('/api/v1/payments/webhook').set('Content-Type', 'application/json').set('x-razorpay-signature', sign(HOOK, body)).send(body)).status).toBe(200);
+    const p = await prisma.payment.findUnique({ where: { reference: ref } });
     expect(p).toMatchObject({ status: 'paid', razorpayPaymentId: 'pay_hook' });
-    expect(await AuditLogModel.countDocuments({ action: 'payment.paid' })).toBe(1);
+    expect(await prisma.auditLog.count({ where: { action: 'payment.paid' } })).toBe(1);
     // A cookie-less webhook is not blocked by the CSRF guard, but browser writes still are.
-    expect((await request(app).post(`/api/payments/${ref}/order`).set('Origin', 'https://evil.example')).status).toBe(401);
+    expect((await request(app).post(`/api/payments/${ref}/order`).set('Origin', 'https://evil.example')).status).toBe(403);
     expect(ORIGIN).toBe('http://localhost:3000');
   });
 });

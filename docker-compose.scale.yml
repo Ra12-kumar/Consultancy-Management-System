@@ -10,7 +10,7 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    # Cache and counters only (MongoDB stays the source of truth): bounded memory, least-recently-used eviction,
+    # Cache and counters only (PostgreSQL stays the source of truth): bounded memory, least-recently-used eviction,
     # no persistence needed.
     command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru", "--save", "", "--appendonly", "no"]
     healthcheck:
@@ -26,7 +26,7 @@ services:
       redis:
         condition: service_healthy
 
-  # Same image and settings as `api`; both share MongoDB, Redis and the uploads volume.
+  # Same image and settings as `api`; both share the database, Redis and the uploads volume.
   api2:
     extends:
       file: docker-compose.yml
@@ -34,8 +34,6 @@ services:
     environment:
       REDIS_URL: redis://redis:6379
     depends_on:
-      mongo:
-        condition: service_healthy
       redis:
         condition: service_healthy
 

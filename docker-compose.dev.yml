@@ -1,0 +1,41 @@
+# Local development services only: PostgreSQL and Redis, for developers who do not use Neon or do not have Redis
+# installed. The apps still run with `npm run dev`.
+#   docker compose -f docker-compose.dev.yml up -d
+# Then in .env set DATABASE_URL and DIRECT_URL to the local server (127.0.0.1, port 5433, user and database below),
+# set REDIS_URL=redis://127.0.0.1:6380 and run `npm run prisma:deploy`.
+# Ports differ from the defaults so nothing already installed on this machine is disturbed. No password: both are
+# bound to this computer only. Never use this file for production.
+name: education-consultancy-dev
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: education_consultancy
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - dev_postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6380:6379"
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  dev_postgres_data:

@@ -1,6 +1,6 @@
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
-import { ScholarshipApplicationModel, ScholarshipModel } from '../src/models/Scholarship.js';
+import { prisma } from '../src/config/database.js';
 import { removeSampleColleges } from '../src/services/catalog.service.js';
 import { processEmailQueue } from '../src/services/emailWorker.js';
 import { checkEligibility } from '../src/services/scholarshipEligibility.js';
@@ -100,7 +100,7 @@ describe('scholarships (API)', () => {
     await w.admin.c.patch(`/api/admin/scholarships/${w.sid}`, { lastVerifiedAt: '2026-10-01' });
     await w.admin.c.post(`/api/admin/scholarships/${w.sid}/publish`);
     const applied = await w.student.c.post('/api/scholarship-applications', { scholarship: w.sid, familyIncomeMinor: rupees(500_000), course: String(w.p.btech._id) });
-    const appId = (await ScholarshipApplicationModel.findOne({ reference: applied.body.data.reference }).lean())!._id;
+    const appId = (await prisma.scholarshipApplication.findUnique({ where: { reference: applied.body.data.reference } }))!.id;
     const reviewer = await createLimitedAdmin(['scholarships.manage']);
     const outsider = await createLimitedAdmin(['enquiries.manage']);
 
@@ -127,13 +127,13 @@ describe('scholarships (API)', () => {
 
   it('sample scholarships are seeded labelled and removed with the sample colleges', async () => {
     await seedCatalog();
-    const samples = await ScholarshipModel.find({ isSample: true }).lean();
+    const samples = await prisma.scholarship.findMany({ where: { isSample: true } });
     expect(samples.length).toBe(4);
     expect(new Set(samples.map((s) => s.providerType))).toEqual(new Set(['college', 'consultancy', 'government']));
     expect(samples.every((s) => s.name.startsWith('Sample ') && s.lastVerifiedAt === null)).toBe(true);
     expect((await request(app).get('/api/scholarships')).body.data.every((s: { isSample: boolean }) => s.isSample)).toBe(true);
     const removed = await removeSampleColleges();
     expect(removed.scholarships).toBe(4);
-    expect(await ScholarshipModel.countDocuments()).toBe(0);
+    expect(await prisma.scholarship.count()).toBe(0);
   });
 });

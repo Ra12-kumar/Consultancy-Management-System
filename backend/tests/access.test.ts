@@ -1,7 +1,6 @@
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
-import { AuditLogModel } from '../src/models/AuditLog.js';
-import { UserModel } from '../src/models/User.js';
+import { prisma } from '../src/config/database.js';
 import { bootstrapFirstAdmin } from '../src/services/admin.service.js';
 import { app, createAdmin, registerStudent, tokenFromEmail, useTestDb, client, PASSWORD } from './helpers.js';
 
@@ -38,7 +37,7 @@ describe('student data', () => {
     expect((await c.patch('/api/students/me', { role: 'admin' })).status).toBe(422);
     expect((await c.patch('/api/students/me', { email: 'x@example.com' })).status).toBe(422);
     expect((await c.patch('/api/students/me', { name: 'Priya S', mobile: '9876500000' })).body.data).toMatchObject({ name: 'Priya S', mobile: '+919876500000', role: 'student' });
-    expect((await UserModel.findById(id).lean())!.role).toBe('student');
+    expect((await prisma.user.findUnique({ where: { id } }))!.role).toBe('student');
   });
 
   it('a student cannot read another student’s record (looks like it does not exist)', async () => {
@@ -95,12 +94,13 @@ describe('administrators', () => {
     expect((await boss.c.patch(`/api/admin/admins/${viewerId}/permissions`, { permissions: ['email.view', 'students.read'] })).status).toBe(200);
     // The changed admin's sessions end so new rights apply at once.
     expect((await viewer.get('/api/auth/me')).status).toBe(401);
-    expect(await AuditLogModel.countDocuments({ action: 'admin.permissions_changed' })).toBe(1);
+    expect(await prisma.auditLog.count({ where: { action: 'admin.permissions_changed' } })).toBe(1);
   });
 
   it('audit records cannot be changed or deleted through the application', async () => {
     await createAdmin();
-    await expect(AuditLogModel.updateMany({}, { $set: { action: 'tampered' } })).rejects.toThrow(/append-only/);
-    await expect(AuditLogModel.deleteMany({})).rejects.toThrow(/append-only/);
+    // Enforced by the database itself (a trigger), whatever code runs.
+    await expect(prisma.auditLog.updateMany({ data: { action: 'tampered' } })).rejects.toThrow(/append-only/);
+    await expect(prisma.auditLog.deleteMany({})).rejects.toThrow(/append-only/);
   });
 });

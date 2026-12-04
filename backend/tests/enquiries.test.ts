@@ -1,7 +1,7 @@
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
-import { EmailDeliveryModel } from '../src/models/EmailDelivery.js';
-import { EnquiryEventModel, EnquiryModel } from '../src/models/Enquiry.js';
+import { prisma } from '../src/config/database.js';
+import { loadEnquiry } from '../src/services/enquiryAdmin.service.js';
 import { processEmailQueue } from '../src/services/emailWorker.js';
 import { rupees } from './catalogFixtures.js';
 import { enquiryBody, enquiryWorld, profile, submitEnquiry } from './enquiryFixtures.js';
@@ -21,7 +21,7 @@ describe('submitting an enquiry', () => {
     // 4 years × ₹1,00,000 official fees, estimate recorded from the published fee.
     expect(d.feeEstimates).toEqual([expect.objectContaining({ collegeName: 'Alpha Institute', courseName: 'B.Tech / B.E.', officialTotalMinor: rupees(400_000), version: 1 })]);
 
-    const stored = await EnquiryModel.findOne({ reference: d.reference }).lean();
+    const stored = await loadEnquiry({ reference: d.reference });
     expect(stored!.studentSnapshot).toMatchObject({ email: w.student.email, city: 'Chennai', percentage: 82 });
 
     // Visible to admins at once.
@@ -40,7 +40,7 @@ describe('submitting an enquiry', () => {
     const r = await w.student.c.post('/api/enquiries', enquiryBody(w));
     expect(r.status).toBe(201);
     await processEmailQueue();
-    expect(await EmailDeliveryModel.countDocuments({ template: { $in: ['enquiry_ack', 'enquiry_received_admin'] }, status: 'retrying' })).toBe(2);
+    expect(await prisma.emailDelivery.count({ where: { template: { in: ['enquiry_ack', 'enquiry_received_admin'] }, status: 'retrying' } })).toBe(2);
   });
 
   it('requires a verified email; protected and unknown fields are refused', async () => {
@@ -65,7 +65,7 @@ describe('submitting an enquiry', () => {
     const [a, b] = await Promise.all([w.student.c.post('/api/enquiries', body), w.student.c.post('/api/enquiries', body)]);
     expect([a.status, b.status].sort()).toEqual([200, 201]);
     expect(a.body.data.reference).toBe(b.body.data.reference);
-    expect(await EnquiryModel.countDocuments()).toBe(1);
+    expect(await prisma.enquiry.count()).toBe(1);
 
     const dup = await w.student.c.post('/api/enquiries', enquiryBody(w));
     expect(dup.status).toBe(409);
@@ -126,8 +126,8 @@ describe('privacy and access', () => {
   it('enquiry history is append-only', async () => {
     const w = await enquiryWorld();
     await submitEnquiry(w);
-    await expect(EnquiryEventModel.updateMany({}, { $set: { body: 'x' } })).rejects.toThrow(/append-only/);
-    await expect(EnquiryEventModel.deleteMany({})).rejects.toThrow(/append-only/);
+    await expect(prisma.enquiryEvent.updateMany({ data: { body: 'x' } })).rejects.toThrow(/append-only/);
+    await expect(prisma.enquiryEvent.deleteMany({})).rejects.toThrow(/append-only/);
   });
 });
 
@@ -159,8 +159,7 @@ describe('conversation, assignment and documents', () => {
     expect(outbox.find((m) => m.to === w.student.email && m.subject.startsWith('Documents needed'))?.text).toContain('Aadhaar card');
 
     // Fees change later: the enquiry keeps the estimate it was given.
-    const { CollegeFeeModel } = await import('../src/models/CollegeFee.js');
-    await CollegeFeeModel.updateMany({}, { $set: { officialTotalMinor: 1 } }).catch(() => undefined);
+    await prisma.collegeFee.updateMany({ data: { officialTotalMinor: 1 } }).catch(() => undefined);
     expect((await w.student.c.get(`/api/enquiries/${reference}`)).body.data.feeEstimates[0].officialTotalMinor).toBe(rupees(400_000));
   });
 });
@@ -175,10 +174,10 @@ describe('many students at once', () => {
       students.push(s);
     }
     const results = await Promise.all(students.map((s) => s.c.post('/api/enquiries', enquiryBody(w))));
-    expect(results.map((r) => r.status)).toEqual(Array(8).fill(201));
+    expect(results.map((r) => r.status), JSON.stringify(results.filter((r) => r.status !== 201).map((r) => r.body))).toEqual(Array(8).fill(201));
     const refs = results.map((r) => r.body.data.reference as string);
     expect(new Set(refs).size).toBe(8);
-    expect(await EnquiryModel.countDocuments()).toBe(8);
+    expect(await prisma.enquiry.count()).toBe(8);
     // Each student sees only their own.
     for (const [i, s] of students.entries()) {
       const mine = await s.c.get('/api/enquiries');

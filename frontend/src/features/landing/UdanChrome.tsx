@@ -17,9 +17,8 @@ export const hideSiteChrome = `body:has(#udan) > header, body:has(#udan) > foote
 export function UdanBrand({ light = false, size = "lg" }: { light?: boolean; size?: "lg" | "sm" }) {
   const lg = size === "lg";
   return (
-    <span className="flex items-center gap-2.5">
-      <img src={`/udan/${light ? "flight-mark-light" : "flight-mark"}.svg`} alt="" width={lg ? 35 : 26} height={lg ? 34 : 25} />
-      <span className={`font-bold ${lg ? "text-[32px] tracking-[-1.3px]" : "text-2xl tracking-[-1px]"} ${light ? "text-white" : "text-[#10283f]"}`}>udaan</span>
+    <span className="flex items-center">
+      <img src="/udan/udpath-logo.png" alt="UDPATH Education Consultancy" width={1536} height={1024} className={`w-auto rounded-lg ${lg ? "h-16" : "h-12"}`} />
     </span>
   );
 }

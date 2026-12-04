@@ -2,10 +2,13 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import type { Request, Response } from 'express';
 import multer from 'multer';
 import { env } from '../config/env.js';
-import { StoredFileModel } from '../models/Support.js';
+import { prisma, type Prisma } from '../config/database.js';
+import { isObjectId } from '../utils/ids.js';
+import { legacyFile } from './legacy.js';
 import { ApiError } from '../utils/ApiError.js';
 import { logger } from '../utils/logger.js';
 
@@ -47,37 +50,50 @@ export async function saveUpload(
   await fs.mkdir(path.dirname(full), { recursive: true });
   await fs.writeFile(full, file.buffer, { flag: 'wx', mode: 0o600 });
   try {
-    return await StoredFileModel.create({
-      owner: o.owner,
-      kind: o.kind,
-      enquiry: o.enquiry ?? null,
-      documentId: o.documentId ?? null,
-      key,
-      originalName: cleanName(file.originalname),
-      mime,
-      size: file.size,
-      sha256: createHash('sha256').update(file.buffer).digest('hex'),
-      uploadedBy: o.uploadedBy,
+    const stored = await prisma.storedFile.create({
+      data: {
+        ownerId: String(o.owner),
+        kind: o.kind,
+        enquiryId: o.enquiry ? String(o.enquiry) : null,
+        documentId: o.documentId ? String(o.documentId) : null,
+        key,
+        originalName: cleanName(file.originalname),
+        mime,
+        size: file.size,
+        sha256: createHash('sha256').update(file.buffer).digest('hex'),
+        uploadedById: String(o.uploadedBy),
+      },
     });
+    return legacyFile(stored);
   } catch (err) {
     await fs.rm(full, { force: true });
     throw err;
   }
 }
 
-export async function deleteStoredFiles(filter: Record<string, unknown>) {
-  const files = await StoredFileModel.find(filter).select('key').lean();
+// Removes the matching files from disk and their records.
+export async function deleteStoredFiles(where: Prisma.StoredFileWhereInput) {
+  const files = await prisma.storedFile.findMany({ where, select: { id: true, key: true } });
   for (const f of files) {
     await fs.rm(path.join(env.uploadDir, f.key), { force: true }).catch((err: Error) => logger.warn({ err: { message: err.message } }, 'Could not remove an uploaded file'));
   }
-  return (await StoredFileModel.deleteMany({ _id: { $in: files.map((f) => f._id) } })).deletedCount;
+  return (await prisma.storedFile.deleteMany({ where: { id: { in: files.map((f) => f.id) } } })).count;
+}
+
+// Streams a file to the response. If the reader goes away part-way, the file is still closed and this finishes.
+export async function sendFile(full: string, res: Response) {
+  try {
+    await pipeline(createReadStream(full), res);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ERR_STREAM_PREMATURE_CLOSE') throw err;
+  }
 }
 
 // The owner, or an admin with the matching permission (photos: students.read; documents: enquiries.manage).
 export async function streamFile(req: Request, res: Response, id: string) {
-  const f = await StoredFileModel.findById(id).lean();
+  const f = isObjectId(id) ? await prisma.storedFile.findUnique({ where: { id } }) : null;
   const u = req.user!;
-  const allowed = f && (String(f.owner) === u.id || (u.role === 'admin' && u.permissions.includes(f.kind === 'photo' ? 'students.read' : 'enquiries.manage')));
+  const allowed = f && (f.ownerId === u.id || (u.role === 'admin' && u.permissions.includes(f.kind === 'photo' ? 'students.read' : 'enquiries.manage')));
   if (!f || !allowed) throw ApiError.notFound('File not found');
   const full = path.join(env.uploadDir, f.key);
   try {
@@ -92,5 +108,5 @@ export async function streamFile(req: Request, res: Response, id: string) {
   // PDFs and images can be viewed inline, but never as active content.
   res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
   res.setHeader('Content-Disposition', `${f.kind === 'photo' ? 'inline' : 'attachment'}; filename="${f.originalName.replace(/"/g, '')}"`);
-  await new Promise<void>((resolve, reject) => createReadStream(full).on('error', reject).on('end', resolve).pipe(res));
+  await sendFile(full, res);
 }

@@ -1,4 +1,4 @@
-import { EmailDeliveryModel } from '../models/EmailDelivery.js';
+import { isUniqueViolation, prisma } from '../config/database.js';
 import { encrypt } from '../utils/crypto.js';
 import { logger } from '../utils/logger.js';
 import { renderEmail, type TemplateName } from './emailTemplates.js';
@@ -21,18 +21,20 @@ type Enqueue = {
 export async function enqueueEmail({ to, template, params, secretParams, dedupeKey, related }: Enqueue) {
   const { subject } = renderEmail(template, { ...params, ...(secretParams ?? {}) });
   try {
-    await EmailDeliveryModel.create({
-      to,
-      template,
-      subject,
-      params,
-      secretParams: secretParams ? encrypt(JSON.stringify(secretParams)) : null,
-      dedupeKey,
-      relatedType: related?.type ?? null,
-      relatedId: related?.id ?? null,
+    await prisma.emailDelivery.create({
+      data: {
+        to: to.trim().toLowerCase(),
+        template,
+        subject: subject.slice(0, 200),
+        params,
+        secretParams: secretParams ? encrypt(JSON.stringify(secretParams)) : null,
+        dedupeKey,
+        relatedType: related?.type ?? null,
+        relatedId: related?.id ?? null,
+      },
     });
   } catch (err) {
-    if ((err as { code?: number }).code === 11000) return false; // already queued for this event
+    if (isUniqueViolation(err)) return false; // already queued for this event
     logger.error({ err: { name: (err as Error).name, message: (err as Error).message }, template }, 'Could not queue email');
     return false;
   }

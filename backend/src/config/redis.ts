@@ -3,7 +3,7 @@ import { env } from './env.js';
 import { logger } from '../utils/logger.js';
 
 // Optional Redis connection (REDIS_URL). Redis is never the source of truth: callers ask for the client with
-// redisClient() and fall back to MongoDB / per-process behaviour when it returns null (not configured, not yet
+// redisClient() and fall back to PostgreSQL / per-process behaviour when it returns null (not configured, not yet
 // connected, or temporarily down). Reconnects run in the background with growing delays (max 10 s).
 
 type Client = ReturnType<typeof createClient>;

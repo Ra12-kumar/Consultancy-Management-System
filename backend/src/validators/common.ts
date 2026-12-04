@@ -1,15 +1,19 @@
 import { parsePhoneNumberFromString } from 'libphonenumber-js';
-import mongoose from 'mongoose';
+import { isObjectId } from '../utils/ids.js';
 import { z } from 'zod';
 
 export const emailSchema = z.string().trim().toLowerCase().max(254).email('Enter a valid email address');
+
+// A well-known word followed only by digits, e.g. "Password@123" or "Welcome@2026".
+const COMMON_PASSWORD = /^(password|passw0rd|pass|qwerty|qwertyuiop|admin|administrator|welcome|letmein|iloveyou|india|udaan|student|abc|abcd|abcdef|test)\d+$/;
 
 export const passwordSchema = z
   .string()
   .min(10, 'Use at least 10 characters')
   .max(128, 'Use at most 128 characters')
   .regex(/[A-Za-z]/, 'Include at least one letter')
-  .regex(/\d/, 'Include at least one number');
+  .regex(/\d/, 'Include at least one number')
+  .refine((p) => !COMMON_PASSWORD.test(p.toLowerCase().replace(/[^a-z0-9]/g, '')), 'This password is too easy to guess. Choose a less common one.');
 
 export const nameSchema = z
   .string()
@@ -34,7 +38,7 @@ export const mobileSchema = z
 
 export const tokenSchema = z.string().trim().regex(/^[A-Za-z0-9_-]{32,100}$/, 'This link is not valid');
 
-export const objectIdSchema = z.string().refine((v) => mongoose.isValidObjectId(v) && /^[a-f0-9]{24}$/i.test(v), 'Invalid id');
+export const objectIdSchema = z.string().refine(isObjectId, 'Invalid id').transform((v) => v.toLowerCase());
 
 export const pagination = {
   page: z.coerce.number().int().min(1).max(10_000).default(1),

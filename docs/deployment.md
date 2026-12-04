@@ -29,6 +29,9 @@ The web app sets these security headers on every page: CSP, `X-Frame-Options: DE
 ## With Docker (recommended)
 ```bash
 cp .env.example .env.production      # then fill in the production values above
+# The web image fixes its /api proxy target when it is built (build argument API_INTERNAL_URL, default
+# http://api:5100). Set FRONTEND_URL for the web service so robots.txt and the sitemap use your domain:
+#   export FRONTEND_URL=https://your-domain.in
 docker compose build
 docker compose up -d
 docker compose logs -f api           # look for "SMTP login accepted"

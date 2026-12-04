@@ -269,7 +269,7 @@ export function AdminSiteSettings() {
 // ---- Website content and announcements (content.manage) ----
 
 type AdminPage = Page & { status: string; revisions: Array<{ id: string; title: string; savedAt: string }> };
-const PAGE_LABELS: Record<string, string> = { about: "About us", faq: "FAQ", privacy: "Privacy policy", terms: "Terms and conditions", "admission-process": "Admission process", contact: "Contact" };
+const PAGE_LABELS: Record<string, string> = { about: "About us", faq: "FAQ", privacy: "Privacy policy", terms: "Terms and conditions", cookies: "Cookie policy", "admission-process": "Admission process", contact: "Contact" };
 
 function PageEditor({ page, onSaved }: { page: AdminPage; onSaved: () => void }) {
   const [form, setForm] = useState({ title: page.title || PAGE_LABELS[page.slug]!, intro: page.intro, body: page.body, faqs: page.faqs });

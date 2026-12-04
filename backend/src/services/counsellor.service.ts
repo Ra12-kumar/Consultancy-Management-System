@@ -1,13 +1,11 @@
 import type { Request } from 'express';
-import mongoose from 'mongoose';
 import { env } from '../config/env.js';
-import { CollegeModel } from '../models/College.js';
-import { CollegeCourseModel } from '../models/CollegeCourse.js';
-import { CourseModel } from '../models/Course.js';
-import { EnquiryModel, FINISHED_STATUSES, type EnquiryStatus } from '../models/Enquiry.js';
-import { StudentProfileModel } from '../models/StudentProfile.js';
-import { UserModel, toPublicUser } from '../models/User.js';
+import { Prisma, prisma } from '../config/database.js';
+import { FINISHED_STATUSES, type EnquiryStatus } from '../models/Enquiry.js';
+import { toPublicUser } from '../models/User.js';
 import { ApiError } from '../utils/ApiError.js';
+import { isObjectId } from '../utils/ids.js';
+import { legacyOffering } from './legacy.js';
 import { actorFrom, audit } from './audit.service.js';
 import { enqueueEmail } from './email.service.js';
 import * as admin from './enquiryAdmin.service.js';
@@ -21,8 +19,7 @@ import { issueToken } from './token.service.js';
 // Counsellors: accounts with role "counsellor" that work only on the enquiries assigned to them. Admins manage
 // them (create, edit, activate/deactivate), assign work and see each counsellor's performance.
 
-type Lean = Record<string, any> & { _id: mongoose.Types.ObjectId }; // eslint-disable-line @typescript-eslint/no-explicit-any
-const oid = (id: string) => new mongoose.Types.ObjectId(id);
+type Lean = Record<string, any> & { _id: string }; // eslint-disable-line @typescript-eslint/no-explicit-any
 const frontend = (path: string) => `${env.FRONTEND_URL.replace(/\/+$/, '')}${path}`;
 const CONTACTED: EnquiryStatus[] = ['CONTACTED', 'INTERESTED', 'ELIGIBILITY_CHECK', 'COUNSELLING_SCHEDULED', 'COUNSELLING_COMPLETED', 'DOCUMENTS_PENDING', 'APPLICATION_IN_PROGRESS', 'SUBMITTED', 'OFFER_RECEIVED', 'ADMITTED'];
 const CLOSED: EnquiryStatus[] = ['NOT_INTERESTED', 'REJECTED', 'WITHDRAWN', 'CLOSED'];
@@ -31,22 +28,21 @@ const CLOSED: EnquiryStatus[] = ['NOT_INTERESTED', 'REJECTED', 'WITHDRAWN', 'CLO
 
 // Any enquiry not assigned to this counsellor answers 404 (no hint that it exists).
 async function assignedOr404(id: string, userId: string) {
-  if (!mongoose.isValidObjectId(id)) throw ApiError.notFound('Enquiry not found');
-  const e = (await EnquiryModel.findOne({ _id: id, assignedTo: oid(userId) }).lean()) as Lean | null;
+  if (!isObjectId(id)) throw ApiError.notFound('Enquiry not found');
+  const e = await admin.loadEnquiry({ id, assignedToId: userId });
   if (!e) throw ApiError.notFound('Enquiry not found');
   return e;
 }
 
 export async function counsellorSummary(userId: string) {
-  const me = oid(userId);
-  const open = { assignedTo: me, status: { $nin: FINISHED_STATUSES } };
+  const open: Prisma.EnquiryWhereInput = { assignedToId: userId, status: { notIn: FINISHED_STATUSES } };
   const { start, end } = admin.istDay();
   const [assignedOpen, assignedTotal, converted, followUpsToday, followUpsOverdue] = await Promise.all([
-    EnquiryModel.countDocuments(open),
-    EnquiryModel.countDocuments({ assignedTo: me }),
-    EnquiryModel.countDocuments({ assignedTo: me, status: 'ADMITTED' }),
-    EnquiryModel.countDocuments({ ...open, followUpAt: { $gte: start, $lt: end } }),
-    EnquiryModel.countDocuments({ ...open, followUpAt: { $lt: start } }),
+    prisma.enquiry.count({ where: open }),
+    prisma.enquiry.count({ where: { assignedToId: userId } }),
+    prisma.enquiry.count({ where: { assignedToId: userId, status: 'ADMITTED' } }),
+    prisma.enquiry.count({ where: { ...open, followUpAt: { gte: start, lt: end } } }),
+    prisma.enquiry.count({ where: { ...open, followUpAt: { lt: start } } }),
   ]);
   return { assignedOpen, assignedTotal, converted, followUpsToday, followUpsOverdue };
 }
@@ -57,7 +53,8 @@ export async function listMine(req: Request, q: Parameters<typeof admin.listEnqu
 }
 
 async function academicsOf(e: Lean): Promise<StudentAcademics & { stream: string; graduationDegree: string; exams: Array<{ name: string; score: string; year: number | null }> }> {
-  const p = (await StudentProfileModel.findOne({ user: e.student }).lean()) as Lean | null;
+  const row = await prisma.studentProfile.findUnique({ where: { userId: e.student } });
+  const p = row ? ({ academic: row.academic, marks: row.marks } as unknown as Lean) : null;
   const marks = marksOf(p?.marks);
   const snap = e.studentSnapshot ?? {};
   const exams = ((p?.academic?.entranceExams ?? snap.entranceExams ?? []) as Array<{ name: string; score: string; year: number | null }>).map(({ name, score, year }) => ({ name, score, year }));
@@ -74,22 +71,22 @@ async function academicsOf(e: Lean): Promise<StudentAcademics & { stream: string
 
 // Eligibility for the active courses at the colleges the student chose, and for the courses they want elsewhere.
 async function eligibilityFor(e: Lean, s: StudentAcademics, limit = 30) {
-  const or: Record<string, unknown>[] = [];
-  if (e.preferences.colleges?.length) or.push({ college: { $in: e.preferences.colleges } });
-  if (e.preferences.courses?.length) or.push({ course: { $in: e.preferences.courses } });
+  const or: Prisma.CollegeCourseWhereInput[] = [];
+  if (e.preferences.colleges?.length) or.push({ collegeId: { in: e.preferences.colleges } });
+  if (e.preferences.courses?.length) or.push({ courseId: { in: e.preferences.courses } });
   if (!or.length) return [];
-  const candidates = (await CollegeCourseModel.find({ status: 'active', $or: or }).limit(500).lean()) as Lean[];
-  const published = new Set((await CollegeModel.find({ _id: { $in: candidates.map((o) => o.college) }, status: 'published' }).select('_id').lean()).map((c) => String(c._id)));
+  const candidates = (await prisma.collegeCourse.findMany({ where: { status: 'active', OR: or }, orderBy: { id: 'asc' }, take: 500 })).map(legacyOffering) as unknown as Lean[];
+  const published = new Set((await prisma.college.findMany({ where: { id: { in: candidates.map((o) => o.college) }, status: 'published' }, select: { id: true } })).map((c) => c.id));
   return offeringRows(candidates.filter((o) => published.has(String(o.college))).slice(0, limit), s);
 }
 
 async function offeringRows(offerings: Lean[], s: StudentAcademics) {
   const [courses, colleges] = await Promise.all([
-    CourseModel.find({ _id: { $in: offerings.map((o) => o.course) } }).select('name slug level').lean(),
-    CollegeModel.find({ _id: { $in: offerings.map((o) => o.college) } }).select('name slug city state').lean(),
+    prisma.course.findMany({ where: { id: { in: offerings.map((o) => o.course) } }, select: { id: true, name: true, slug: true, level: true } }),
+    prisma.college.findMany({ where: { id: { in: offerings.map((o) => o.college) } }, select: { id: true, name: true, slug: true, city: true, state: true } }),
   ]);
-  const course = new Map(courses.map((c) => [String(c._id), c]));
-  const college = new Map(colleges.map((c) => [String(c._id), c]));
+  const course = new Map(courses.map((c) => [c.id, c]));
+  const college = new Map(colleges.map((c) => [c.id, c]));
   return offerings.map((o) => {
     const c = course.get(String(o.course));
     const k = college.get(String(o.college));
@@ -134,13 +131,13 @@ export async function replyMine(id: string, req: Request, body: string) {
 // Suggested courses, visible to the student with their eligibility (never a promise of admission).
 export async function recommend(id: string, req: Request, input: { offerings: string[]; note: string }) {
   const e = req.user!.role === 'counsellor' ? await assignedOr404(id, req.user!.id) : ((await admin.enquiryOr404(id)) as Lean);
-  const offerings = (await CollegeCourseModel.find({ _id: { $in: input.offerings.map(oid) }, status: 'active' }).lean()) as Lean[];
-  const published = new Set((await CollegeModel.find({ _id: { $in: offerings.map((o) => o.college) }, status: 'published' }).select('_id').lean()).map((c) => String(c._id)));
+  const offerings = (await prisma.collegeCourse.findMany({ where: { id: { in: input.offerings }, status: 'active' }, orderBy: { id: 'asc' } })).map(legacyOffering) as unknown as Lean[];
+  const published = new Set((await prisma.college.findMany({ where: { id: { in: offerings.map((o) => o.college) }, status: 'published' }, select: { id: true } })).map((c) => c.id));
   const usable = offerings.filter((o) => published.has(String(o.college)));
   if (usable.length !== input.offerings.length) throw new ApiError(422, 'VALIDATION_ERROR', 'Recommend only active courses of active colleges', [{ field: 'offerings', message: 'One or more courses are not available' }]);
   const rows = await offeringRows(usable, await academicsOf(e));
   await addEvent(e._id, { type: 'recommendation', visibility: 'student', actor: eventActor(req), body: input.note, meta: { items: rows } });
-  await EnquiryModel.updateOne({ _id: e._id }, { $set: { lastActivityAt: new Date() } });
+  await prisma.enquiry.update({ where: { id: e._id }, data: { lastActivityAt: new Date() } });
   await audit(actorFrom(req), 'enquiry.recommended', { type: 'enquiry', id }, req, { offerings: input.offerings });
   return req.user!.role === 'counsellor' ? mineDetail(id, req.user!.id) : admin.enquiryDetail(id);
 }
@@ -148,34 +145,34 @@ export async function recommend(id: string, req: Request, input: { offerings: st
 // Eligibility of any active course for this enquiry's student (counsellor checks a college/course on request).
 export async function eligibilityCheck(id: string, req: Request, offeringIds: string[]) {
   const e = req.user!.role === 'counsellor' ? await assignedOr404(id, req.user!.id) : ((await admin.enquiryOr404(id)) as Lean);
-  const offerings = (await CollegeCourseModel.find({ _id: { $in: offeringIds.map(oid) }, status: 'active' }).lean()) as Lean[];
+  const offerings = (await prisma.collegeCourse.findMany({ where: { id: { in: offeringIds }, status: 'active' }, orderBy: { id: 'asc' } })).map(legacyOffering) as unknown as Lean[];
   return offeringRows(offerings, await academicsOf(e));
 }
 
 // ---- Admin: counsellor accounts and performance ----
 
 export async function performance(range: { from?: Date; to?: Date } = {}) {
-  const people = (await UserModel.find({ role: 'counsellor' }).sort({ name: 1 }).lean()) as Lean[];
-  const match: Record<string, unknown> = { assignedTo: { $in: people.map((p) => p._id) } };
-  if (range.from || range.to) match.createdAt = { ...(range.from && { $gte: range.from }), ...(range.to && { $lte: range.to }) };
+  const people = await prisma.user.findMany({ where: { role: 'counsellor' }, orderBy: [{ name: 'asc' }, { id: 'asc' }] });
+  const ids = people.map((p) => p.id);
   const { start } = admin.istDay();
-  const rows = await EnquiryModel.aggregate<{ _id: mongoose.Types.ObjectId; assigned: number; contacted: number; pending: number; converted: number; closed: number; overdue: number }>([
-    { $match: match },
-    {
-      $group: {
-        _id: '$assignedTo',
-        assigned: { $sum: 1 },
-        contacted: { $sum: { $cond: [{ $in: ['$status', CONTACTED] }, 1, 0] } },
-        pending: { $sum: { $cond: [{ $in: ['$status', ['NEW', 'CONTACT_PENDING']] }, 1, 0] } },
-        converted: { $sum: { $cond: [{ $eq: ['$status', 'ADMITTED'] }, 1, 0] } },
-        closed: { $sum: { $cond: [{ $in: ['$status', CLOSED] }, 1, 0] } },
-        overdue: { $sum: { $cond: [{ $and: [{ $lt: ['$followUpAt', start] }, { $ne: ['$followUpAt', null] }, { $not: [{ $in: ['$status', FINISHED_STATUSES] }] }] }, 1, 0] } },
-      },
-    },
-  ]);
-  const by = new Map(rows.map((r) => [String(r._id), r]));
+  const rows = ids.length
+    ? await prisma.$queryRaw<Array<{ id: string; assigned: number; contacted: number; pending: number; converted: number; closed: number; overdue: number }>>`
+        SELECT e."assignedToId" AS id,
+          count(*)::int AS assigned,
+          count(*) FILTER (WHERE e.status = ANY(${CONTACTED}::text[]))::int AS contacted,
+          count(*) FILTER (WHERE e.status IN ('NEW', 'CONTACT_PENDING'))::int AS pending,
+          count(*) FILTER (WHERE e.status = 'ADMITTED')::int AS converted,
+          count(*) FILTER (WHERE e.status = ANY(${CLOSED}::text[]))::int AS closed,
+          count(*) FILTER (WHERE e."followUpAt" < ${start} AND e.status <> ALL(${FINISHED_STATUSES}::text[]))::int AS overdue
+        FROM enquiries e
+        WHERE e."assignedToId" = ANY(${ids}::text[])
+          ${range.from ? Prisma.sql`AND e."createdAt" >= ${range.from}` : Prisma.empty}
+          ${range.to ? Prisma.sql`AND e."createdAt" <= ${range.to}` : Prisma.empty}
+        GROUP BY e."assignedToId"`
+    : [];
+  const by = new Map(rows.map((r) => [r.id, r]));
   return people.map((p) => {
-    const r = by.get(String(p._id));
+    const r = by.get(p.id);
     const assigned = r?.assigned ?? 0;
     return {
       ...toPublicUser(p as never),
@@ -186,53 +183,53 @@ export async function performance(range: { from?: Date; to?: Date } = {}) {
 
 // Creates a counsellor with no password; they set it from an emailed single-use link (like admin invitations).
 export async function createCounsellor(input: { name: string; email: string; mobile?: string }, req: Request) {
-  if (await UserModel.exists({ email: input.email })) throw new ApiError(409, 'EMAIL_IN_USE', 'An account with this email already exists');
-  const user = await UserModel.create({ name: input.name, email: input.email, mobile: input.mobile || undefined, role: 'counsellor', permissions: [], passwordHash: null });
-  const { token, id } = await issueToken(String(user._id), 'set_password');
+  if (await prisma.user.findUnique({ where: { email: input.email }, select: { id: true } })) throw new ApiError(409, 'EMAIL_IN_USE', 'An account with this email already exists');
+  const user = await prisma.user.create({ data: { name: input.name, email: input.email, mobile: input.mobile || null, role: 'counsellor', permissions: [], passwordHash: null } });
+  const { token, id } = await issueToken(user.id, 'set_password');
   const setLink = `${frontend('/set-password')}?token=${encodeURIComponent(token)}`;
   await enqueueEmail({ to: input.email, template: 'counsellor_invite', params: { name: input.name, invitedBy: req.user!.name }, secretParams: { link: setLink }, dedupeKey: `counsellor-invite:${id}` });
-  await audit(actorFrom(req), 'counsellor.created', { type: 'user', id: String(user._id) }, req, { email: input.email });
+  await audit(actorFrom(req), 'counsellor.created', { type: 'user', id: user.id }, req, { email: input.email });
   return toPublicUser(user);
 }
 
 async function counsellorOr404(id: string) {
-  if (!mongoose.isValidObjectId(id)) throw ApiError.notFound('Counsellor not found');
-  const u = await UserModel.findOne({ _id: id, role: 'counsellor' }).lean();
+  if (!isObjectId(id)) throw ApiError.notFound('Counsellor not found');
+  const u = await prisma.user.findFirst({ where: { id, role: 'counsellor' } });
   if (!u) throw ApiError.notFound('Counsellor not found');
   return u;
 }
 
 export async function updateCounsellor(id: string, patch: { name?: string; mobile?: string }, req: Request) {
   await counsellorOr404(id);
-  const user = await UserModel.findOneAndUpdate({ _id: id, role: 'counsellor' }, { $set: patch }, { new: true, runValidators: true }).lean();
+  const user = await prisma.user.update({ where: { id }, data: patch });
   await audit(actorFrom(req), 'counsellor.updated', { type: 'user', id }, req, { fields: Object.keys(patch) });
-  return toPublicUser(user!);
+  return toPublicUser(user);
 }
 
 // Deactivating signs the counsellor out everywhere; their enquiries stay assigned so they can be reassigned.
 export async function setCounsellorActive(id: string, active: boolean, req: Request) {
   await counsellorOr404(id);
-  const user = await UserModel.findOneAndUpdate({ _id: id, role: 'counsellor' }, { $set: { status: active ? 'active' : 'disabled' } }, { new: true }).lean();
+  const user = await prisma.user.update({ where: { id }, data: { status: active ? 'active' : 'disabled' } });
   if (!active) await endAllSessions(id);
-  const open = await EnquiryModel.countDocuments({ assignedTo: oid(id), status: { $nin: FINISHED_STATUSES } });
+  const open = await prisma.enquiry.count({ where: { assignedToId: id, status: { notIn: FINISHED_STATUSES } } });
   await audit(actorFrom(req), active ? 'counsellor.activated' : 'counsellor.deactivated', { type: 'user', id }, req, { openEnquiries: open });
-  return { ...toPublicUser(user!), openEnquiries: open };
+  return { ...toPublicUser(user), openEnquiries: open };
 }
 
 // ---- Automatic assignment (site setting, off by default) ----
 
 // The active counsellor with the fewest open enquiries (ties: the one assigned least recently by name order).
-export async function autoAssign(enquiryId: unknown) {
+export async function autoAssign(enquiryId: string) {
   const settings = await getSiteSettings();
   if (!settings.crm?.autoAssign) return null;
-  const people = await UserModel.find({ role: 'counsellor', status: 'active' }).select('name email').sort({ name: 1 }).lean();
+  const people = await prisma.user.findMany({ where: { role: 'counsellor', status: 'active' }, select: { id: true, name: true, email: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }] });
   if (!people.length) return null;
-  const loads = await EnquiryModel.aggregate<{ _id: mongoose.Types.ObjectId; n: number }>([{ $match: { assignedTo: { $in: people.map((p) => p._id) }, status: { $nin: FINISHED_STATUSES } } }, { $group: { _id: '$assignedTo', n: { $sum: 1 } } }]);
-  const load = new Map(loads.map((l) => [String(l._id), l.n]));
-  const pick = [...people].sort((a, b) => (load.get(String(a._id)) ?? 0) - (load.get(String(b._id)) ?? 0))[0]!;
-  const done = await EnquiryModel.updateOne({ _id: enquiryId, assignedTo: null }, { $set: { assignedTo: pick._id } });
-  if (!done.modifiedCount) return null;
-  await addEvent(enquiryId as mongoose.Types.ObjectId, { type: 'assignment', visibility: 'internal', actor: { user: null, role: 'system', name: 'Automatic assignment' }, body: `Assigned to ${pick.name} (fewest open enquiries)` });
+  const loads = await prisma.enquiry.groupBy({ by: ['assignedToId'], where: { assignedToId: { in: people.map((p) => p.id) }, status: { notIn: FINISHED_STATUSES } }, _count: { _all: true } });
+  const load = new Map(loads.map((l) => [l.assignedToId, l._count._all]));
+  const pick = [...people].sort((a, b) => (load.get(a.id) ?? 0) - (load.get(b.id) ?? 0))[0]!;
+  const done = await prisma.enquiry.updateMany({ where: { id: enquiryId, assignedToId: null }, data: { assignedToId: pick.id } });
+  if (!done.count) return null;
+  await addEvent(enquiryId, { type: 'assignment', visibility: 'internal', actor: { user: null, role: 'system', name: 'Automatic assignment' }, body: `Assigned to ${pick.name} (fewest open enquiries)` });
   return pick;
 }
 
@@ -243,13 +240,13 @@ export async function sendFollowUpDigests(now = new Date()) {
   if (ist.getUTCHours() < 9) return 0;
   const day = ist.toISOString().slice(0, 10);
   const { start, end } = admin.istDay(now);
-  const people = await UserModel.find({ role: 'counsellor', status: 'active' }).select('name email').lean();
+  const people = await prisma.user.findMany({ where: { role: 'counsellor', status: 'active' }, select: { id: true, name: true, email: true }, orderBy: { id: 'asc' } });
   let sent = 0;
   for (const p of people) {
-    const open = { assignedTo: p._id, status: { $nin: FINISHED_STATUSES } };
-    const [today, overdue] = await Promise.all([EnquiryModel.countDocuments({ ...open, followUpAt: { $gte: start, $lt: end } }), EnquiryModel.countDocuments({ ...open, followUpAt: { $lt: start } })]);
+    const open: Prisma.EnquiryWhereInput = { assignedToId: p.id, status: { notIn: FINISHED_STATUSES } };
+    const [today, overdue] = await Promise.all([prisma.enquiry.count({ where: { ...open, followUpAt: { gte: start, lt: end } } }), prisma.enquiry.count({ where: { ...open, followUpAt: { lt: start } } })]);
     if (!today && !overdue) continue;
-    await enqueueEmail({ to: p.email, template: 'followup_digest', params: { name: p.name, today: String(today), overdue: String(overdue) }, secretParams: { link: frontend('/counsellor/enquiries?quick=today') }, dedupeKey: `followup-digest:${String(p._id)}:${day}` });
+    await enqueueEmail({ to: p.email, template: 'followup_digest', params: { name: p.name, today: String(today), overdue: String(overdue) }, secretParams: { link: frontend('/counsellor/enquiries?quick=today') }, dedupeKey: `followup-digest:${p.id}:${day}` });
     sent += 1;
   }
   return sent;
@@ -260,11 +257,10 @@ export async function sendFollowUpDigests(now = new Date()) {
 export async function counsellorTrend(userId: string, days: number) {
   const { start } = admin.istDay();
   const since = new Date(start.getTime() - (days - 1) * 86_400_000);
-  const rows = await EnquiryModel.aggregate<{ _id: string; count: number }>([
-    { $match: { assignedTo: oid(userId), createdAt: { $gte: since } } },
-    { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: 'Asia/Kolkata' } }, count: { $sum: 1 } } },
-  ]);
-  const byDay = new Map(rows.map((r) => [r._id, r.count]));
+  const rows = await prisma.$queryRaw<Array<{ day: string; count: number }>>`
+    SELECT to_char("createdAt" AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS day, count(*)::int AS count
+    FROM enquiries WHERE "assignedToId" = ${userId} AND "createdAt" >= ${since} GROUP BY 1`;
+  const byDay = new Map(rows.map((r) => [r.day, r.count]));
   return Array.from({ length: days }, (_, i) => {
     const day = new Date(since.getTime() + i * 86_400_000 + 330 * 60_000).toISOString().slice(0, 10);
     return { day, count: byDay.get(day) ?? 0 };

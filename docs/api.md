@@ -1,13 +1,13 @@
 # API
 
-Base URL: `/api`. The browser calls this through the frontend (http://localhost:3000/api, proxied to the backend on :5100), so the session cookie stays first-party.
+Base URL: `/api/v1`. `/api` is an alias of version 1 (used by the web app and existing clients), so the paths below work under either. The browser calls this through the frontend (http://localhost:3000/api, proxied to the backend on :5100), so the session cookie stays first-party.
 
 - **Success:** `{ "success": true, "data": ..., "meta"?: {...} }`
 - **Failure:** `{ "success": false, "error": { "code", "message", "details"? } }`
 - Every response has an `X-Request-Id` header.
 - **Authentication:**
   - The `ec_sid` HttpOnly session cookie (SameSite=Lax, Secure in production).
-  - Writes that carry the cookie must come from an allowed origin (CSRF check), otherwise the answer is `403 CSRF_REJECTED`.
+  - Writes that carry the cookie must come from an allowed origin (CSRF check), otherwise the answer is `403 CSRF_REJECTED`. The same answer is given to any write with a foreign `Origin`, with or without the cookie.
 
 ## Health
 | Method | Path | Notes |
@@ -18,7 +18,7 @@ Base URL: `/api`. The browser calls this through the frontend (http://localhost:
 ## Auth (`/api/auth`)
 | Method | Path | Access | Notes |
 |---|---|---|---|
-| POST | `/register` | public | `{ name, email, mobile, password, qualification?, preferredCourse?, preferredLocation? }`. Always creates a **student**; unknown fields (e.g. `role`) give 422. Emails a 6-digit code. The same answer is returned for an existing email (no enumeration). |
+| POST | `/register` | public | `{ name, email, mobile, password, qualification?, preferredCourse?, preferredLocation? }`. Always creates a **student**; unknown fields (e.g. `role`) give 422. Emails a 6-digit code. An already-registered email gets 409 `EMAIL_EXISTS`. |
 | POST | `/login` | public | `{ email, password }`. The error is always "Email or password is incorrect". A student with an unverified email gets 403 `EMAIL_NOT_VERIFIED` (only after a correct password) and a fresh code. Locks for 15 min after 10 failures. Rate limited. |
 | POST | `/verify-otp` | public | `{ email, code }` (6 digits). Verifies the email and signs the student in (`{ user, signedIn }`). Codes last 10 min, work once, stop after 5 wrong guesses; one answer (400 `INVALID_CODE`) for wrong, used, expired codes and unknown emails. Rate limited per IP and per email. |
 | POST | `/logout` | any | Ends this session |

@@ -1,4 +1,4 @@
-# Non-secret settings shared by every API pod. Secrets (SESSION_SECRET, MONGODB_URI, email keys, …) live in the
+# Non-secret settings shared by every API pod. Secrets (SESSION_SECRET, DATABASE_URL, email keys, …) live in the
 # Secret "api-secrets" (see secret.example.yaml); they are never written in these files.
 apiVersion: v1
 kind: ConfigMap
@@ -7,6 +7,8 @@ metadata:
 data:
   NODE_ENV: production
   BACKEND_PORT: "5100"
+  # Keeps memory well inside the 512Mi limit (without it a soak test reached about 520 MB; with it about 315 MB).
+  NODE_OPTIONS: --max-old-space-size=320
   APP_NAME: Udaan
   # Overridden per environment (overlays).
   FRONTEND_URL: https://udaan.example.com
@@ -27,4 +29,6 @@ metadata:
 data:
   # Server-side calls from Next.js go straight to the API service inside the cluster.
   API_INTERNAL_URL: http://api:5100
+  # Public site address (robots.txt and sitemap). Keep in step with api-config.
+  FRONTEND_URL: https://udaan.example.com
   NEXT_TELEMETRY_DISABLED: "1"

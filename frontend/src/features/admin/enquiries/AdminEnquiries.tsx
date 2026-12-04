@@ -12,6 +12,7 @@ import { ADMIN_LABELS, APPLICATION_LABELS, APPOINTMENT_LABELS, CALLBACK_TIME_LAB
 import PhoneActions from "./PhoneActions";
 import { RequestPaymentPanel } from "@/features/admin/stage7/AdminStage7";
 import { useApiData } from "@/hooks/useApiData";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { formatINR } from "@/lib/format";
 import { api, apiGet, apiPatch, apiPost, fieldErrors } from "@/services/api";
 import type { PageMeta } from "@/types/api";
@@ -39,7 +40,8 @@ export function AdminEnquiryList() {
   // Starting filters can come from the link (e.g. the dashboard's "Today’s follow-ups").
   const params = useSearchParams();
   const [f, setF] = useState(() => ({ q: "", status: params.get("status") ?? "", open: "yes", assigned: "", followUpDue: "", quick: params.get("quick") ?? "", source: params.get("source") ?? "", sort: "newest", page: 1 }));
-  const qs = new URLSearchParams(Object.entries(f).filter(([k, v]) => v !== "" && !(k === "page" && v === 1)).map(([k, v]) => [k, String(v)]));
+  const search = useDebouncedValue(f.q);
+  const qs = new URLSearchParams(Object.entries({ ...f, q: search }).filter(([k, v]) => v !== "" && !(k === "page" && v === 1)).map(([k, v]) => [k, String(v)]));
   if (f.status || f.quick) qs.delete("open");
   const exportQs = new URLSearchParams(qs);
   exportQs.delete("page");
@@ -648,6 +650,7 @@ export function AdminEnquiryView({ e, reload }: { e: AdminEnquiry; reload: () =>
                 <dd>
                   {s.qualification ? QUALIFICATIONS[s.qualification] : "—"}
                   {s.percentage != null && ` · ${s.percentage}%`}
+                  {s.cgpa != null && ` · CGPA ${s.cgpa}${s.cgpaScale ? ` / ${s.cgpaScale}` : ""}`}
                   {s.passingYear && ` · ${s.passingYear}`}
                 </dd>
               </div>
@@ -683,6 +686,7 @@ export function AdminEnquiryView({ e, reload }: { e: AdminEnquiry; reload: () =>
                 <dd>
                   {e.preferences.admissionYear}
                   {e.preferences.intake && ` · ${e.preferences.intake}`}
+                  {e.preferences.country && ` · ${e.preferences.country}`}
                   {e.preferences.hostel && " · hostel"}
                   {e.preferences.scholarship && " · scholarship"}
                 </dd>

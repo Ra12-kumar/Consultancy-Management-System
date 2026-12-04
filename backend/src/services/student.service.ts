@@ -1,7 +1,8 @@
-import mongoose from 'mongoose';
-import { StudentProfileModel } from '../models/StudentProfile.js';
-import { UserModel, toPublicUser } from '../models/User.js';
+import { prisma, type Prisma } from '../config/database.js';
+import type { StudentProfile } from '../generated/prisma/client.js';
+import { toPublicUser } from '../models/User.js';
 import { ApiError } from '../utils/ApiError.js';
+import { isObjectId } from '../utils/ids.js';
 import type { ProfileInput } from '../validators/student.validators.js';
 
 // Every function filters by the student's own id (from the session), so one student can never reach
@@ -35,6 +36,10 @@ export function marksOf(m: unknown) {
 
 const EMPTY_MARKS = { class10: { percentage: null, board: '', year: null }, class12: { percentage: null, board: '', year: null, stream: '' }, graduation: { percentage: null, degree: '', year: null } };
 
+// Personal details are columns; academic details, marks and preferences are JSON.
+const asDoc = (r: StudentProfile | null) =>
+  r && { personal: { city: r.city, state: r.state, guardianName: r.guardianName, guardianPhone: r.guardianPhone, preferredContact: r.preferredContact }, academic: r.academic, marks: r.marks, preferences: r.preferences, updatedAt: r.updatedAt };
+
 function toProfile(doc: { personal?: unknown; academic?: unknown; preferences?: unknown; marks?: unknown; updatedAt?: Date } | null) {
   const profile = (doc ?? { personal: {}, academic: {} }) as { personal?: Partial<ProfileInput['personal']>; academic?: Partial<ProfileInput['academic']> & { percentage?: number | null }; preferences?: { course?: string; location?: string }; updatedAt?: Date };
   const p: ProfileInput = {
@@ -57,36 +62,40 @@ function toProfile(doc: { personal?: unknown; academic?: unknown; preferences?: 
 }
 
 export async function getMe(userId: string) {
-  const user = await UserModel.findById(userId).lean();
+  const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user) throw ApiError.notFound('Account not found');
   return toPublicUser(user);
 }
 
 export async function updateMe(userId: string, changes: { name?: string; mobile?: string }) {
-  const user = await UserModel.findOneAndUpdate({ _id: userId, role: 'student' }, { $set: changes }, { new: true, runValidators: true }).lean();
+  const r = await prisma.user.updateMany({ where: { id: userId, role: 'student' }, data: changes });
+  const user = r.count ? await prisma.user.findUnique({ where: { id: userId } }) : null;
   if (!user) throw ApiError.notFound('Account not found');
   return toPublicUser(user);
 }
 
 export async function getProfile(userId: string) {
-  return toProfile(await StudentProfileModel.findOne({ user: userId }).lean());
+  return toProfile(asDoc(await prisma.studentProfile.findUnique({ where: { userId } })));
 }
 
 export async function saveProfile(userId: string, input: ProfileInput) {
-  const doc = await StudentProfileModel.findOneAndUpdate(
-    { user: userId },
-    { $set: { personal: input.personal, academic: { ...input.academic, percentage: normalisedPercentage(input.academic.score) }, ...(input.preferences && { preferences: input.preferences }), ...(input.marks && { marks: input.marks }) } },
-    { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true },
-  ).lean();
-  return toProfile(doc);
+  const p = input.personal;
+  const data = {
+    city: p.city, state: p.state, guardianName: p.guardianName, guardianPhone: p.guardianPhone, preferredContact: p.preferredContact,
+    academic: { ...input.academic, percentage: normalisedPercentage(input.academic.score) } as Prisma.InputJsonValue,
+    ...(input.preferences && { preferences: input.preferences as Prisma.InputJsonValue }),
+    ...(input.marks && { marks: input.marks as Prisma.InputJsonValue }),
+  };
+  const doc = await prisma.studentProfile.upsert({ where: { userId }, update: data, create: { userId, ...data } });
+  return toProfile(asDoc(doc));
 }
 
 // A student record for an authorised viewer: the student themself, or an admin with students.read.
 export async function getStudent(id: string, viewer: { id: string; role: string; permissions: string[] }) {
   const isSelf = viewer.id === id;
   if (!isSelf && !(viewer.role === 'admin' && viewer.permissions.includes('students.read'))) throw ApiError.notFound('Student not found');
-  if (!mongoose.isValidObjectId(id)) throw ApiError.notFound('Student not found');
-  const user = await UserModel.findOne({ _id: id, role: 'student' }).lean();
+  if (!isObjectId(id)) throw ApiError.notFound('Student not found');
+  const user = await prisma.user.findFirst({ where: { id, role: 'student' } });
   if (!user) throw ApiError.notFound('Student not found');
   return { ...toPublicUser(user), profile: await getProfile(id) };
 }

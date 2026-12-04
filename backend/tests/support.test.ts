@@ -3,11 +3,8 @@ import path from 'node:path';
 import request from 'supertest';
 import { afterAll, describe, expect, it } from 'vitest';
 import { env } from '../src/config/env.js';
-import { AuditLogModel } from '../src/models/AuditLog.js';
-import { EnquiryEventModel, EnquiryModel } from '../src/models/Enquiry.js';
-import { StudentProfileModel } from '../src/models/StudentProfile.js';
-import { FeedbackModel, StoredFileModel } from '../src/models/Support.js';
-import { UserModel } from '../src/models/User.js';
+import { prisma } from '../src/config/database.js';
+import { loadEnquiry } from '../src/services/enquiryAdmin.service.js';
 import { csvCell } from '../src/services/reports.service.js';
 import { submitEnquiry, enquiryWorld } from './enquiryFixtures.js';
 import { ORIGIN, PASSWORD, app, client, createLimitedAdmin, registerStudent, useTestDb } from './helpers.js';
@@ -45,10 +42,10 @@ describe('private uploads', () => {
     expect((await (await createLimitedAdmin(['enquiries.manage'])).c.get(url)).status).toBe(404);
 
     // Replacing removes the old file from disk.
-    const first = await StoredFileModel.findOne().lean();
+    const first = await prisma.storedFile.findFirst();
     await upload(s.c, 'put', '/api/students/me/photo', PNG, 'new.png');
     await expect(fs.access(path.join(env.uploadDir, first!.key))).rejects.toThrow();
-    expect(await StoredFileModel.countDocuments()).toBe(1);
+    expect(await prisma.storedFile.count()).toBe(1);
   });
 
   it('students upload requested documents for their own enquiry; counsellors can open them', async () => {
@@ -106,7 +103,7 @@ describe('personal data requests', () => {
   it('a deletion request, once approved, anonymises the student everywhere and removes their files', async () => {
     const w = await enquiryWorld();
     const { id } = await submitEnquiry(w);
-    await w.student.c.post(`/api/enquiries/${(await EnquiryModel.findById(id).lean())!.reference}/messages`, { body: 'My phone is 98765 43210' });
+    await w.student.c.post(`/api/enquiries/${(await prisma.enquiry.findUnique({ where: { id } }))!.reference}/messages`, { body: 'My phone is 98765 43210' });
     await upload(w.student.c, 'put', '/api/students/me/photo', PNG, 'me.png');
     const r = await w.student.c.post('/api/students/me/data-requests', { type: 'deletion', details: 'Please delete my account' });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
@@ -118,20 +115,20 @@ describe('personal data requests', () => {
     const done = await w.admin.c.post(`/api/admin/data-requests/${list.body.data[0].id}/resolve`, { action: 'complete', note: 'Your account was deleted as requested.' });
     expect(done.body.data.status).toBe('completed');
 
-    const user = await UserModel.findById(w.student.id).lean();
-    expect(user).toMatchObject({ name: 'Deleted student', mobile: null, status: 'disabled', photoFile: null });
+    const user = await prisma.user.findUnique({ where: { id: w.student.id } });
+    expect(user).toMatchObject({ name: 'Deleted student', mobile: null, status: 'disabled', photoFileId: null });
     expect(user!.email).toMatch(/@deleted\.invalid$/);
-    expect(await StudentProfileModel.countDocuments({ user: w.student.id })).toBe(0);
-    expect(await StoredFileModel.countDocuments({ owner: w.student.id })).toBe(0);
-    const e = await EnquiryModel.findById(id).lean();
+    expect(await prisma.studentProfile.count({ where: { userId: w.student.id } })).toBe(0);
+    expect(await prisma.storedFile.count({ where: { ownerId: w.student.id } })).toBe(0);
+    const e = await loadEnquiry({ id });
     expect(e!.studentSnapshot).toMatchObject({ name: 'Deleted student', mobile: null });
     expect(e!.status).toBe('NEW');
-    const events = await EnquiryEventModel.find({ enquiry: id, 'actor.user': w.student.id }).lean();
+    const events = await prisma.enquiryEvent.findMany({ where: { enquiryId: id, actorUserId: w.student.id } });
     expect(events.every((ev) => !ev.body.includes('98765'))).toBe(true);
     // The old session and password no longer work.
     expect((await w.student.c.get('/api/auth/me')).status).toBe(401);
     expect((await client().post('/api/auth/login', { email: w.student.email, password: PASSWORD })).status).toBe(401);
-    expect(await AuditLogModel.countDocuments({ action: 'privacy.request_completed' })).toBe(1);
+    expect(await prisma.auditLog.count({ where: { action: 'privacy.request_completed' } })).toBe(1);
   });
 
   it('correction requests are completed by an admin who corrects the details', async () => {
@@ -150,7 +147,7 @@ describe('reports and exports', () => {
   it('reports define their metrics; exports whitelist fields, hide personal data by default, neutralise formulas and are audited', async () => {
     const w = await enquiryWorld();
     await submitEnquiry(w);
-    await EnquiryModel.updateOne({}, { $set: { 'studentSnapshot.city': '=HYPERLINK("http://evil")' } });
+    await prisma.$executeRaw`UPDATE enquiries SET "studentSnapshot" = jsonb_set("studentSnapshot", '{city}', to_jsonb('=HYPERLINK("http://evil")'::text))`;
     const summary = (await w.admin.c.get('/api/admin/reports/summary')).body.data;
     expect(summary.enquiries).toMatchObject({ total: 1, conversion: { confirmedAdmissions: 0, rate: 0 } });
     expect(summary.definitions.conversion).toMatch(/verified evidence/);
@@ -166,9 +163,9 @@ describe('reports and exports', () => {
     expect((await w.admin.c.get('/api/admin/reports/export/enquiries?fields=reference,passwordHash')).status).toBe(422);
     expect((await w.admin.c.get('/api/admin/reports/export/users')).status).toBe(422);
     expect((await (await createLimitedAdmin(['enquiries.manage'])).c.get('/api/admin/reports/export/enquiries')).status).toBe(403);
-    const logs = await AuditLogModel.find({ action: 'report.exported' }).sort({ _id: 1 }).lean();
+    const logs = await prisma.auditLog.findMany({ where: { action: 'report.exported' }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
     expect(logs.map((l) => (l.metadata as { personalData: string[] }).personalData)).toEqual([[], ['studentEmail']]);
     expect(csvCell('+1')).toBe(`"'+1"`);
-    expect(await FeedbackModel.countDocuments()).toBe(0);
+    expect(await prisma.feedback.count()).toBe(0);
   });
 });

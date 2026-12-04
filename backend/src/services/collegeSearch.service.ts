@@ -1,26 +1,22 @@
-import mongoose from 'mongoose';
+import { Prisma, prisma } from '../config/database.js';
 import { brochureUrl, pictureUrl } from './collegeMedia.service.js';
-import { CollegeModel, normalizeName } from '../models/College.js';
-import { CollegeImportJobModel } from '../models/Directory.js';
-import { CollegeCourseModel } from '../models/CollegeCourse.js';
-import { CollegeFeeModel } from '../models/CollegeFee.js';
-import { CourseModel } from '../models/Course.js';
-import { LocationModel } from '../models/Location.js';
+import { normalizeName } from '../models/College.js';
 import { ApiError } from '../utils/ApiError.js';
+import { COLLEGE_INCLUDE, legacyCollege, legacyFee, legacyOffering } from './legacy.js';
 import { safeExternalUrl } from '../utils/safeUrl.js';
 import type { CompareQuery, ListCollegesQuery } from '../validators/catalog.validators.js';
-import { escapeRegex, pageMeta } from './catalog.service.js';
+import { pageMeta } from './catalog.service.js';
 import { breakdownOf } from './fee.service.js';
 import { cached } from './directory/cache.js';
 import { collegesWithScholarships } from './scholarship.service.js';
 import { galleryView, primaryImageUrl } from './collegeImages.service.js';
 
-type Lean = Record<string, unknown> & { _id: mongoose.Types.ObjectId };
+type Lean = Record<string, unknown> & { _id: string };
 type CourseRef = { id: string; name: string; slug: string; level: string };
 
 export async function courseMap(ids: unknown[]) {
-  const courses = await CourseModel.find({ _id: { $in: ids } }).lean();
-  return new Map<string, CourseRef>(courses.map((c) => [String(c._id), { id: String(c._id), name: c.name, slug: c.slug, level: c.level }]));
+  const courses = await prisma.course.findMany({ where: { id: { in: [...new Set(ids.map(String))] } } });
+  return new Map<string, CourseRef>(courses.map((c) => [c.id, { id: c.id, name: c.name, slug: c.slug, level: c.level }]));
 }
 
 // What a directory card shows. Only public fields; sample records and basic listings are always flagged.
@@ -72,14 +68,14 @@ type CardFee = { basis: 'annual' | 'total'; amountMinor: number | null; status: 
 const empty = (page: number, limit: number) => ({ items: [], meta: { ...pageMeta(page, limit, 0), hasSamples: false } });
 
 async function locationId(slugValue: string) {
-  return (await LocationModel.findOne({ slug: slugValue, isActive: true }).select('_id').lean())?._id ?? null;
+  return (await prisma.location.findFirst({ where: { slug: slugValue, isActive: true }, select: { id: true } }))?.id ?? null;
 }
 
 // When each importer last completed a full snapshot (records not seen since then are stale).
 const lastFullImports = () =>
   cached('last-full-imports', async () => {
-    const rows = await CollegeImportJobModel.aggregate<{ _id: string; at: Date }>([{ $match: { status: { $in: ['completed', 'completed_with_errors'] }, fullSnapshot: true } }, { $group: { _id: '$importer', at: { $max: '$createdAt' } } }]);
-    return new Map(rows.map((r) => [r._id, r.at]));
+    const rows = await prisma.collegeImportJob.groupBy({ by: ['importer'], where: { status: { in: ['completed', 'completed_with_errors'] }, fullSnapshot: true }, _max: { createdAt: true } });
+    return new Map(rows.map((r) => [r.importer, r._max.createdAt!]));
   });
 const STALE_VERIFICATION_MS = 365 * 86_400_000;
 export async function isStale(c: Lean) {
@@ -90,137 +86,146 @@ export async function isStale(c: Lean) {
   return c.listingLevel === 'detailed' && !c.isSample && Boolean(verified) && Date.now() - verified!.getTime() > STALE_VERIFICATION_MS;
 }
 
-// Public directory: published colleges only, every filter resolved by MongoDB on the server.
+// LIKE pattern for "contains" (the input's own % and _ are literal).
+const contains = (v: string) => `%${v.replace(/[\\%_]/g, '\\$&')}%`;
+// A regular expression literal for PostgreSQL (same metacharacters as JavaScript's).
+const reLiteral = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const ids = (rows: Array<{ id: string }>) => rows.map((r) => r.id);
+
+// Public directory: published colleges only, every filter, the order and the page resolved by PostgreSQL.
 export async function searchColleges(query: ListCollegesQuery) {
   const { q, course, location, state, district, type, ownership, category, approval, scholarship, hostel, intake, feeBasis, minBudget, maxBudget, maxHostel, maxOverall, includeUnverified, percentage, sort, page, limit } = query;
-  const filter: Record<string, unknown> = { status: 'published' };
-  const and: Record<string, unknown>[] = [];
-  let courseId: mongoose.Types.ObjectId | null = null;
+  const where: Prisma.Sql[] = [Prisma.sql`c.status = 'published'`];
+  let courseId: string | null = null;
 
   if (course) {
-    const c = await CourseModel.findOne({ slug: course, isActive: true }).select('_id').lean();
+    const c = await prisma.course.findFirst({ where: { slug: course, isActive: true }, select: { id: true } });
     if (!c) return empty(page, limit);
-    courseId = c._id;
-    filter.courseIds = courseId;
+    courseId = c.id;
+    where.push(Prisma.sql`c."courseIds" @> ARRAY[${courseId}]::text[]`);
   }
   // locationIds holds the district/city and every ancestor, so a region or state finds everything under it.
-  const placeIds: mongoose.Types.ObjectId[] = [];
+  const placeIds: string[] = [];
   for (const s of [location, state, district]) {
     if (!s) continue;
     const id = await locationId(s);
     if (!id) return empty(page, limit);
     placeIds.push(id);
   }
-  if (placeIds.length) filter.locationIds = { $all: placeIds };
-  if (type) filter.type = type;
-  if (query.featured === 'yes') filter.featured = true;
-  if (ownership) filter.ownership = ownership;
-  if (category) filter.category = category;
+  if (placeIds.length) where.push(Prisma.sql`c."locationIds" @> ${placeIds}::text[]`);
+  if (type) where.push(Prisma.sql`c.type = ${type}`);
+  if (query.featured === 'yes') where.push(Prisma.sql`c.featured`);
+  if (ownership) where.push(Prisma.sql`c.ownership = ${ownership}`);
+  if (category) where.push(Prisma.sql`c.category = ${category}`);
   if (approval) {
-    const rx = new RegExp(`^${escapeRegex(approval)}\\b`, 'i');
-    and.push({ $or: [{ approvals: rx }, { 'accreditations.body': rx }] });
+    // Starts with the approval body as a whole word, ignoring case (e.g. "AICTE" in approvals or accreditations).
+    const rx = `^${reLiteral(approval)}\\y`;
+    where.push(Prisma.sql`(EXISTS (SELECT 1 FROM unnest(c.approvals) a WHERE a ~* ${rx}) OR EXISTS (SELECT 1 FROM jsonb_array_elements(c.accreditations) x WHERE x->>'body' ~* ${rx}))`);
   }
   if (q) {
-    const rx = new RegExp(escapeRegex(q), 'i');
-    const name = new RegExp(escapeRegex(normalizeName(q)));
     // "btech" should find "B.Tech / B.E.": also compare letters and digits only.
     const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
     const wanted = squash(q);
-    const courses = (await CourseModel.find({ isActive: true }).select('name slug').lean()).filter((c) => rx.test(c.name) || (wanted.length >= 2 && (squash(c.name).includes(wanted) || squash(c.slug).includes(wanted))));
-    and.push({
-      $or: [{ normalizedName: name }, { aliases: rx }, { aisheCode: q.trim().toUpperCase() }, { city: rx }, { district: rx }, { state: rx }, ...(courses.length ? [{ courseIds: { $in: courses.map((c) => c._id) } }] : [])],
-    });
+    const lower = q.toLowerCase();
+    const courses = (await prisma.course.findMany({ where: { isActive: true }, select: { id: true, name: true, slug: true } })).filter((c) => c.name.toLowerCase().includes(lower) || (wanted.length >= 2 && (squash(c.name).includes(wanted) || squash(c.slug).includes(wanted))));
+    const like = contains(q);
+    where.push(Prisma.sql`(strpos(c."normalizedName", ${normalizeName(q)}) > 0
+      OR EXISTS (SELECT 1 FROM unnest(c.aliases) a WHERE a ILIKE ${like})
+      OR c."aisheCode" = ${q.trim().toUpperCase()}
+      OR c.city ILIKE ${like} OR c.district ILIKE ${like} OR c.state ILIKE ${like}
+      ${courses.length ? Prisma.sql`OR c."courseIds" && ${ids(courses)}::text[]` : Prisma.empty})`);
   }
   if (percentage != null) {
-    const eligible = await CollegeCourseModel.distinct('college', { status: 'active', ...(courseId && { course: courseId }), $or: [{ minPercentage: null }, { minPercentage: { $lte: percentage } }] });
-    and.push({ _id: { $in: eligible } });
+    where.push(Prisma.sql`EXISTS (SELECT 1 FROM college_courses o WHERE o."collegeId" = c.id AND o.status = 'active'
+      ${courseId ? Prisma.sql`AND o."courseId" = ${courseId}` : Prisma.empty} AND (o."minPercentage" IS NULL OR o."minPercentage" <= ${percentage}))`);
   }
 
   // ---- Fees: strict by default ----
-  const basisField = feeBasis === 'annual' ? 'annualOfficialMinor' : 'officialTotalMinor';
-  const feeScope = { status: 'published', ...(courseId && { course: courseId }), ...(intake && { intake: new RegExp(`^${escapeRegex(intake)}$`, 'i') }) };
-  const budgetFilter = minBudget != null || maxBudget != null || maxHostel != null || maxOverall != null;
-  if (budgetFilter) {
-    const match: Record<string, unknown> = { ...feeScope, [basisField]: { $ne: null, ...(minBudget != null && { $gte: minBudget }), ...(maxBudget != null && { $lte: maxBudget }) } };
-    if (maxHostel != null) match.hostelAnnualMinor = { $ne: null, $lte: maxHostel };
-    if (maxOverall != null) match.overallEstimateMinor = { $ne: null, $lte: maxOverall };
-    const fitting = await CollegeFeeModel.distinct('college', match);
-    if (includeUnverified === 'yes') {
-      // Also list colleges with no verified fee on this basis (never colleges whose verified fee is outside the budget).
-      const comparable = await CollegeFeeModel.distinct('college', { ...feeScope, [basisField]: { $ne: null } });
-      and.push({ $or: [{ _id: { $in: fitting } }, { _id: { $nin: comparable } }] });
-    } else and.push({ _id: { $in: fitting } });
+  const basis = feeBasis === 'annual' ? Prisma.raw('"annualOfficialMinor"') : Prisma.raw('"officialTotalMinor"');
+  // Published fees in scope (for the course and intake searched), alias f.
+  const feeScope = Prisma.sql`f.status = 'published' ${courseId ? Prisma.sql`AND f."courseId" = ${courseId}` : Prisma.empty} ${intake ? Prisma.sql`AND lower(f.intake) = lower(${intake})` : Prisma.empty}`;
+  if (minBudget != null || maxBudget != null || maxHostel != null || maxOverall != null) {
+    const fits = Prisma.sql`EXISTS (SELECT 1 FROM college_fees f WHERE f."collegeId" = c.id AND ${feeScope} AND f.${basis} IS NOT NULL
+      ${minBudget != null ? Prisma.sql`AND f.${basis} >= ${minBudget}` : Prisma.empty}
+      ${maxBudget != null ? Prisma.sql`AND f.${basis} <= ${maxBudget}` : Prisma.empty}
+      ${maxHostel != null ? Prisma.sql`AND f."hostelAnnualMinor" IS NOT NULL AND f."hostelAnnualMinor" <= ${maxHostel}` : Prisma.empty}
+      ${maxOverall != null ? Prisma.sql`AND f."overallEstimateMinor" IS NOT NULL AND f."overallEstimateMinor" <= ${maxOverall}` : Prisma.empty})`;
+    // Also list colleges with no verified fee on this basis (never colleges whose verified fee is outside the budget).
+    where.push(includeUnverified === 'yes' ? Prisma.sql`(${fits} OR NOT EXISTS (SELECT 1 FROM college_fees f WHERE f."collegeId" = c.id AND ${feeScope} AND f.${basis} IS NOT NULL))` : fits);
   }
-  if (hostel === 'yes') {
-    const withHostelFee = await CollegeFeeModel.distinct('college', { ...feeScope, hostelAnnualMinor: { $ne: null } });
-    and.push({ $or: [{ hostelAvailable: true }, { _id: { $in: withHostelFee } }] });
+  if (hostel === 'yes') where.push(Prisma.sql`(c."hostelAvailable" IS TRUE OR EXISTS (SELECT 1 FROM college_fees f WHERE f."collegeId" = c.id AND ${feeScope} AND f."hostelAnnualMinor" IS NOT NULL))`);
+  if (scholarship === 'yes') {
+    const withScholarship = await collegesWithScholarships();
+    where.push(withScholarship.length ? Prisma.sql`c.id = ANY(${withScholarship}::text[])` : Prisma.sql`FALSE`);
   }
-  if (scholarship === 'yes') and.push({ _id: { $in: await collegesWithScholarships() } });
-  if (and.length) filter.$and = and;
 
-  const minField = feeBasis === 'annual' ? 'feeSummary.minAnnualMinor' : 'feeSummary.minTotalMinor';
-  const maxField = feeBasis === 'annual' ? 'feeSummary.maxAnnualMinor' : 'feeSummary.maxTotalMinor';
-  const noFee = { $cond: [{ $eq: [{ $ifNull: [`$${minField}`, null] }, null] }, 1, 0] };
-  const order: Record<string, 1 | -1> = {
-    featured: { listingLevel: 1, featured: -1, _rank: 1, name: 1 },
-    name: { name: 1 },
-    fee_low: { _noFee: 1, [minField]: 1, name: 1 },
-    fee_high: { _noFee: 1, [maxField]: -1, name: 1 },
-    recently_verified: { lastVerifiedAt: -1, name: 1 },
-    recently_updated: { updatedAt: -1, name: 1 },
-  }[sort] as Record<string, 1 | -1>;
+  // MongoDB's order: names compared byte by byte (COLLATE "C"); empty values first when ascending, last when descending.
+  const name = Prisma.sql`c.name COLLATE "C"`;
+  const minField = Prisma.raw(feeBasis === 'annual' ? 'c."feeMinAnnualMinor"' : 'c."feeMinTotalMinor"');
+  const maxField = Prisma.raw(feeBasis === 'annual' ? 'c."feeMaxAnnualMinor"' : 'c."feeMaxTotalMinor"');
+  const noFee = Prisma.sql`(${minField} IS NULL)`;
+  const order = {
+    featured: Prisma.sql`c."listingLevel" COLLATE "C" ASC, c.featured DESC, COALESCE(c."featuredRank", 1000000) ASC, ${name} ASC`,
+    name: Prisma.sql`${name} ASC`,
+    fee_low: Prisma.sql`${noFee} ASC, ${minField} ASC NULLS FIRST, ${name} ASC`,
+    fee_high: Prisma.sql`${noFee} ASC, ${maxField} DESC NULLS LAST, ${name} ASC`,
+    recently_verified: Prisma.sql`c."lastVerifiedAt" DESC NULLS LAST, ${name} ASC`,
+    recently_updated: Prisma.sql`c."updatedAt" DESC, ${name} ASC`,
+  }[sort];
 
-  const [result] = await CollegeModel.aggregate<{ items: Lean[]; total: Array<{ n: number }> }>([
-    { $match: filter },
-    ...(sort.startsWith('fee') ? [{ $addFields: { _noFee: noFee } }] : []),
-    // Featured colleges in the order chosen by admins.
-    ...(sort === 'featured' ? [{ $addFields: { _rank: { $ifNull: ['$featuredRank', 1_000_000] } } }] : []),
-    { $sort: { ...order, _id: 1 } },
-    { $facet: { items: [{ $skip: (page - 1) * limit }, { $limit: limit }, { $project: { _noFee: 0, _rank: 0, aliases: 0, normalizedName: 0, lockedFields: 0, verificationNotes: 0 } }], total: [{ $count: 'n' }] } },
+  const filter = Prisma.join(where, ' AND ');
+  const [pageIds, countRows] = await Promise.all([
+    prisma.$queryRaw<Array<{ id: string }>>`SELECT c.id FROM colleges c WHERE ${filter} ORDER BY ${order}, c.id ASC OFFSET ${(page - 1) * limit} LIMIT ${limit}`,
+    prisma.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM colleges c WHERE ${filter}`,
   ]);
-  const items = result?.items ?? [];
+  const total = countRows[0]?.n ?? 0;
+  const rows = await prisma.college.findMany({ where: { id: { in: ids(pageIds) } }, include: COLLEGE_INCLUDE });
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const items = ids(pageIds).map((id) => legacyCollege(byId.get(id)!)) as unknown as Lean[];
   // One query for the fees of the whole page (no per-card queries).
+  const basisKey = feeBasis === 'annual' ? 'annualOfficialMinor' : 'officialTotalMinor';
   const fees = items.length
-    ? await CollegeFeeModel.find({ ...feeScope, college: { $in: items.map((c) => c._id) } })
-        .select(`college academicYear lastVerifiedAt ${basisField}`)
-        .sort({ academicYear: -1 })
-        .lean()
+    ? await prisma.collegeFee.findMany({
+        where: { collegeId: { in: items.map((c) => c._id) }, status: 'published', ...(courseId && { courseId }), ...(intake && { intake: { equals: intake, mode: 'insensitive' } }) },
+        select: { collegeId: true, academicYear: true, lastVerifiedAt: true, officialTotalMinor: true, annualOfficialMinor: true },
+        orderBy: [{ academicYear: 'desc' }, { id: 'asc' }],
+      })
     : [];
-  const amount = (f: unknown) => (f as Record<string, number | null>)[basisField] ?? null;
+  const amount = (f: (typeof fees)[number]) => f[basisKey] ?? null;
   const cardFee = (c: Lean): CardFee => {
-    const own = fees.filter((f) => String(f.college) === String(c._id));
+    const own = fees.filter((f) => f.collegeId === c._id);
     const comparable = own.filter((f) => amount(f) != null);
     if (!comparable.length) return { basis: feeBasis, amountMinor: null, status: own.length ? 'not_comparable' : 'not_verified', academicYear: null, lastVerifiedAt: null };
     const best = comparable.reduce((x, y) => (amount(x)! <= amount(y)! ? x : y));
     return { basis: feeBasis, amountMinor: amount(best), status: 'verified', academicYear: best.academicYear, lastVerifiedAt: best.lastVerifiedAt ?? null };
   };
   const courses = await courseMap(items.flatMap((c) => (c.courseIds as unknown[]) ?? []));
-  const hasSamples = Boolean(await CollegeModel.exists({ status: 'published', isSample: true }));
+  const hasSamples = Boolean(await prisma.college.findFirst({ where: { status: 'published', isSample: true }, select: { id: true } }));
   const cards = [];
   for (const c of items) cards.push(toCollegeCard(c, courses, { fee: cardFee(c), stale: await isStale(c) }));
-  return { items: cards, meta: { ...pageMeta(page, limit, result?.total[0]?.n ?? 0), hasSamples, feeBasis, coverage: await directoryCoverage() } };
+  return { items: cards, meta: { ...pageMeta(page, limit, total), hasSamples, feeBasis, coverage: await directoryCoverage() } };
 }
 
 // What the directory actually contains, so it never claims to list "every college in India".
 export const directoryCoverage = () =>
   cached('coverage', async () => {
     const published = { status: 'published' };
-    const [total, byCategory, bySource, states, withFees, lastImport] = await Promise.all([
-      CollegeModel.countDocuments(published),
-      CollegeModel.aggregate<{ _id: string | null; n: number }>([{ $match: published }, { $group: { _id: '$category', n: { $sum: 1 } } }]),
-      CollegeModel.aggregate<{ _id: string; n: number; lastSyncedAt: Date | null }>([{ $match: { ...published, 'source.importer': { $nin: ['', null] } } }, { $group: { _id: '$source.name', n: { $sum: 1 }, lastSyncedAt: { $max: '$source.lastSyncedAt' } } }]),
-      CollegeModel.distinct('state', { ...published, state: { $nin: ['', null] } }),
-      CollegeFeeModel.distinct('college', { status: 'published' }),
-      CollegeImportJobModel.find({ status: { $in: ['completed', 'completed_with_errors'] } }).sort({ finishedAt: -1 }).select('importer finishedAt sourceDataDate').limit(10).lean(),
+    const [total, byCategory, bySource, states, withVerifiedFees, lastImport] = await Promise.all([
+      prisma.college.count({ where: published }),
+      prisma.college.groupBy({ by: ['category'], where: published, _count: { _all: true } }),
+      prisma.college.groupBy({ by: ['sourceName'], where: { ...published, sourceImporter: { not: '' } }, _count: { _all: true }, _max: { sourceLastSyncedAt: true } }),
+      prisma.college.findMany({ where: { ...published, state: { not: '' } }, distinct: ['state'], select: { state: true } }),
+      prisma.college.count({ where: { ...published, fees: { some: { status: 'published' } } } }),
+      prisma.collegeImportJob.findMany({ where: { status: { in: ['completed', 'completed_with_errors'] } }, orderBy: [{ finishedAt: { sort: 'desc', nulls: 'last' } }, { id: 'desc' }], select: { importer: true, finishedAt: true, sourceDataDate: true }, take: 10 }),
     ]);
     const importedAll = ['aishe-colleges', 'aishe-universities', 'aishe-standalone'].every((i) => lastImport.some((j) => j.importer === i));
     return {
       total,
-      byCategory: Object.fromEntries(byCategory.map((c) => [c._id ?? 'unspecified', c.n])),
-      sources: bySource.map((s) => ({ name: s._id, records: s.n, lastSyncedAt: s.lastSyncedAt })),
+      byCategory: Object.fromEntries(byCategory.map((c) => [c.category ?? 'unspecified', c._count._all])),
+      sources: bySource.map((s) => ({ name: s.sourceName, records: s._count._all, lastSyncedAt: s._max.sourceLastSyncedAt })),
       statesCovered: states.length,
       statesTotal: 36,
-      withVerifiedFees: await CollegeModel.countDocuments({ ...published, _id: { $in: withFees } }),
+      withVerifiedFees,
       lastImportAt: lastImport[0]?.finishedAt ?? null,
       // True until all three AISHE lists (colleges, universities, standalone) have been imported.
       partial: !importedAll,
@@ -230,18 +235,17 @@ export const directoryCoverage = () =>
 // Filter options with counts (cached; cleared after imports and admin edits).
 export const directoryFilters = () =>
   cached('filters', async () => {
-    const published = { status: 'published' };
     const [states, ownership, categories] = await Promise.all([
-      CollegeModel.aggregate<{ _id: string; n: number }>([{ $match: { ...published, state: { $nin: ['', null] } } }, { $group: { _id: '$state', n: { $sum: 1 } } }, { $sort: { _id: 1 } }]),
-      CollegeModel.aggregate<{ _id: string; n: number }>([{ $match: { ...published, ownership: { $ne: null } } }, { $group: { _id: '$ownership', n: { $sum: 1 } } }]),
-      CollegeModel.aggregate<{ _id: string; n: number }>([{ $match: { ...published, category: { $ne: null } } }, { $group: { _id: '$category', n: { $sum: 1 } } }]),
+      prisma.$queryRaw<Array<{ state: string; n: number }>>`SELECT state, count(*)::int AS n FROM colleges WHERE status = 'published' AND state <> '' GROUP BY state ORDER BY state COLLATE "C"`,
+      prisma.college.groupBy({ by: ['ownership'], where: { status: 'published', ownership: { not: null } }, _count: { _all: true } }),
+      prisma.college.groupBy({ by: ['category'], where: { status: 'published', category: { not: null } }, _count: { _all: true } }),
     ]);
-    const stateDocs = await LocationModel.find({ kind: 'state', name: { $in: states.map((s) => s._id) } }).select('name slug').lean();
+    const stateDocs = await prisma.location.findMany({ where: { kind: 'state', name: { in: states.map((s) => s.state) } }, select: { name: true, slug: true } });
     const slugOf = new Map(stateDocs.map((s) => [s.name, s.slug]));
     return {
-      states: states.map((s) => ({ name: s._id, slug: slugOf.get(s._id) ?? null, count: s.n })).filter((s) => s.slug),
-      ownership: Object.fromEntries(ownership.map((o) => [o._id, o.n])),
-      categories: Object.fromEntries(categories.map((c) => [c._id, c.n])),
+      states: states.map((s) => ({ name: s.state, slug: slugOf.get(s.state) ?? null, count: s.n })).filter((s) => s.slug),
+      ownership: Object.fromEntries(ownership.map((o) => [o.ownership, o._count._all])),
+      categories: Object.fromEntries(categories.map((c) => [c.category, c._count._all])),
       approvals: ['AICTE', 'UGC', 'NAAC', 'NBA', 'NMC', 'PCI', 'BCI', 'INC', 'COA', 'NCTE'],
     };
   });
@@ -249,11 +253,18 @@ export const directoryFilters = () =>
 // Districts of one state with published institutions (for the dependent district filter).
 export async function districtsOf(stateSlug: string) {
   return cached(`districts:${stateSlug}`, async () => {
-    const st = await LocationModel.findOne({ slug: stateSlug, kind: 'state' }).select('_id name').lean();
+    const st = await prisma.location.findFirst({ where: { slug: stateSlug, kind: 'state' }, select: { id: true } });
     if (!st) throw ApiError.notFound('State not found');
-    const districts = await LocationModel.find({ kind: 'district', parents: st._id }).select('name slug').sort({ name: 1 }).lean();
-    const counts = new Map((await CollegeModel.aggregate<{ _id: mongoose.Types.ObjectId; n: number }>([{ $match: { status: 'published', locationIds: { $in: districts.map((d) => d._id) } } }, { $unwind: '$locationIds' }, { $match: { locationIds: { $in: districts.map((d) => d._id) } } }, { $group: { _id: '$locationIds', n: { $sum: 1 } } }])).map((r) => [String(r._id), r.n]));
-    return districts.map((d) => ({ name: d.name, slug: d.slug, count: counts.get(String(d._id)) ?? 0 })).filter((d) => d.count > 0);
+    const districts = await prisma.$queryRaw<Array<{ id: string; name: string; slug: string }>>`
+      SELECT l.id, l.name, l.slug FROM locations l JOIN location_parents p ON p."locationId" = l.id
+      WHERE l.kind = 'district' AND p."parentId" = ${st.id} ORDER BY l.name COLLATE "C", l.id`;
+    const districtIds = districts.map((d) => d.id);
+    const counts = new Map(
+      districtIds.length
+        ? (await prisma.$queryRaw<Array<{ id: string; n: number }>>`SELECT x AS id, count(*)::int AS n FROM colleges c, unnest(c."locationIds") x WHERE c.status = 'published' AND x = ANY(${districtIds}::text[]) GROUP BY x`).map((r) => [r.id, r.n])
+        : [],
+    );
+    return districts.map((d) => ({ name: d.name, slug: d.slug, count: counts.get(d.id) ?? 0 })).filter((d) => d.count > 0);
   });
 }
 
@@ -282,9 +293,9 @@ function toPublicFee(f: Lean) {
   };
 }
 
-async function offeringsWithFees(collegeIds: mongoose.Types.ObjectId[], courseId?: mongoose.Types.ObjectId) {
-  const offerings = (await CollegeCourseModel.find({ college: { $in: collegeIds }, status: 'active', ...(courseId && { course: courseId }) }).sort({ createdAt: 1 }).lean()) as Lean[];
-  const fees = (await CollegeFeeModel.find({ collegeCourse: { $in: offerings.map((o) => o._id) }, status: 'published' }).sort({ academicYear: -1, intake: 1 }).lean()) as Lean[];
+async function offeringsWithFees(collegeIds: string[], courseId?: string) {
+  const offerings = (await prisma.collegeCourse.findMany({ where: { collegeId: { in: collegeIds }, status: 'active', ...(courseId && { courseId }) }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] })).map(legacyOffering) as unknown as Lean[];
+  const fees = (await prisma.collegeFee.findMany({ where: { collegeCourseId: { in: offerings.map((o) => o._id) }, status: 'published' }, orderBy: [{ academicYear: 'desc' }, { intake: 'asc' }, { id: 'asc' }] })).map(legacyFee) as unknown as Lean[];
   const courses = await courseMap(offerings.map((o) => o.course));
   return offerings.map((o) => ({
     id: String(o._id),
@@ -309,8 +320,9 @@ async function offeringsWithFees(collegeIds: mongoose.Types.ObjectId[], courseId
 
 // A published college's public profile with its courses and current fees. Anything else is a 404.
 export async function collegeDetail(slug: string) {
-  const c = (await CollegeModel.findOne({ slug, status: 'published' }).lean()) as Lean | null;
-  if (!c) throw ApiError.notFound('College not found');
+  const row = await prisma.college.findFirst({ where: { slug, status: 'published' }, include: COLLEGE_INCLUDE });
+  if (!row) throw ApiError.notFound('College not found');
+  const c = legacyCollege(row) as unknown as Lean;
   const offerings = await offeringsWithFees([c._id]);
   const courses = await courseMap((c.courseIds as unknown[]) ?? []);
   const source = c.source as { name?: string; url?: string; lastSyncedAt?: Date | null; lastSeenAt?: Date | null } | undefined;
@@ -347,14 +359,14 @@ export async function collegeDetail(slug: string) {
 export async function compareColleges({ colleges: slugs, course }: CompareQuery) {
   let courseRef: CourseRef | null = null;
   if (course) {
-    const c = await CourseModel.findOne({ slug: course }).lean();
+    const c = await prisma.course.findUnique({ where: { slug: course } });
     if (!c) throw ApiError.notFound('Course not found');
-    courseRef = { id: String(c._id), name: c.name, slug: c.slug, level: c.level };
+    courseRef = { id: c.id, name: c.name, slug: c.slug, level: c.level };
   }
-  const found = (await CollegeModel.find({ slug: { $in: slugs }, status: 'published' }).lean()) as Lean[];
+  const found = (await prisma.college.findMany({ where: { slug: { in: slugs }, status: 'published' }, include: COLLEGE_INCLUDE })).map(legacyCollege) as unknown as Lean[];
   if (found.length < 2) throw ApiError.notFound('Choose at least two published colleges to compare');
   const ordered = slugs.map((s) => found.find((c) => c.slug === s)).filter((c): c is Lean => Boolean(c));
-  const offerings = await offeringsWithFees(ordered.map((c) => c._id), courseRef ? new mongoose.Types.ObjectId(courseRef.id) : undefined);
+  const offerings = await offeringsWithFees(ordered.map((c) => c._id), courseRef?.id);
   const courses = await courseMap(ordered.flatMap((c) => (c.courseIds as unknown[]) ?? []));
   const stale = await Promise.all(ordered.map(isStale));
   return {

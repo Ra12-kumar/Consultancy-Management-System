@@ -1,11 +1,6 @@
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
-import { AuditLogModel } from '../src/models/AuditLog.js';
-import { CollegeModel } from '../src/models/College.js';
-import { CollegeFeeModel } from '../src/models/CollegeFee.js';
-import { CourseModel } from '../src/models/Course.js';
-import { LocationModel } from '../src/models/Location.js';
-import { ShortlistModel } from '../src/models/Shortlist.js';
+import { prisma } from '../src/config/database.js';
 import { removeSampleColleges } from '../src/services/catalog.service.js';
 import { seedCatalog } from '../../database/seeds/catalog-data.js';
 import { makeCollege, rupees, seedPlaces } from './catalogFixtures.js';
@@ -82,7 +77,7 @@ describe('admin catalogue management', () => {
 
     await c.post(`/api/admin/colleges/${id}/archive`);
     expect((await request(app).get('/api/colleges/gamma')).status).toBe(404);
-    expect(await AuditLogModel.countDocuments({ action: { $regex: /^catalog\.college_/ } })).toBe(4);
+    expect(await prisma.auditLog.count({ where: { action: { startsWith: 'catalog.college_' } } })).toBe(4);
   });
 
   it('manages courses and locations, refusing deletes that are in use and location loops', async () => {
@@ -166,26 +161,26 @@ describe('sample data', () => {
     expect(added.colleges).toBeGreaterThanOrEqual(8);
     // Seeding again adds nothing (non-destructive, idempotent).
     expect(await seedCatalog()).toMatchObject({ locations: 0, courses: 0, colleges: 0, offerings: 0, fees: 0 });
-    const samples = await CollegeModel.find({ isSample: true }).lean();
-    expect(samples.every((c) => c.name.startsWith('Sample ') && c.accreditations.length === 0 && c.lastVerifiedAt === null)).toBe(true);
+    const samples = await prisma.college.findMany({ where: { isSample: true } });
+    expect(samples.every((c) => c.name.startsWith('Sample ') && (c.accreditations as unknown[]).length === 0 && c.lastVerifiedAt === null)).toBe(true);
     const list = await request(app).get('/api/colleges?location=delhi-ncr');
     expect(list.body.meta.hasSamples).toBe(true);
     expect(list.body.data.length).toBeGreaterThan(0);
     expect(list.body.data.every((c: { isSample: boolean; feeFromMinor: number }) => c.isSample && c.feeFromMinor > 0)).toBe(true);
 
     // A real college and a student's shortlist of a sample.
-    const ncr = await LocationModel.findOne({ slug: 'noida' }).lean();
-    const btech = await CourseModel.findOne({ slug: 'btech-be' }).lean();
-    await makeCollege({ slug: 'real-college', location: ncr!._id, course: btech!._id, tuitionPerYear: 100_000 });
+    const ncr = await prisma.location.findUnique({ where: { slug: 'noida' } });
+    const btech = await prisma.course.findUnique({ where: { slug: 'btech-be' } });
+    await makeCollege({ slug: 'real-college', location: ncr!.id, course: btech!.id, tuitionPerYear: 100_000 });
     const s = await registerStudent();
-    await s.c.post('/api/students/me/shortlist', { collegeId: String(samples[0]!._id) });
+    await s.c.post('/api/students/me/shortlist', { collegeId: samples[0]!.id });
 
     const removed = await removeSampleColleges();
     expect(removed.colleges).toBe(samples.length);
-    expect(await CollegeModel.countDocuments({ isSample: true })).toBe(0);
-    expect(await CollegeModel.exists({ slug: 'real-college' })).toBeTruthy();
-    expect(await CollegeFeeModel.countDocuments()).toBe(1);
-    expect(await ShortlistModel.countDocuments()).toBe(0);
-    expect(await LocationModel.countDocuments()).toBeGreaterThan(10);
+    expect(await prisma.college.count({ where: { isSample: true } })).toBe(0);
+    expect(await prisma.college.findUnique({ where: { slug: 'real-college' } })).toBeTruthy();
+    expect(await prisma.collegeFee.count()).toBe(1);
+    expect(await prisma.shortlist.count()).toBe(0);
+    expect(await prisma.location.count()).toBeGreaterThan(10);
   });
 });

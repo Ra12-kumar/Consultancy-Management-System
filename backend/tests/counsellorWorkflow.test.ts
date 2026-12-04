@@ -1,7 +1,7 @@
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
-import { CollegeCourseModel } from '../src/models/CollegeCourse.js';
-import { EnquiryModel } from '../src/models/Enquiry.js';
+import { prisma } from '../src/config/database.js';
+import { loadEnquiry } from '../src/services/enquiryAdmin.service.js';
 import { checkEligibility } from '../src/services/eligibility.service.js';
 import { sendFollowUpDigests } from '../src/services/counsellor.service.js';
 import { processEmailQueue } from '../src/services/emailWorker.js';
@@ -43,9 +43,9 @@ describe('counsellors (phase 4)', () => {
     const w = await enquiryWorld();
     // Marks in the profile are snapshotted into the enquiry and used for eligibility.
     await w.student.c.put('/api/students/me/profile', { ...profile, marks: { class10: { percentage: 91 }, class12: { percentage: 82, stream: 'PCM' }, graduation: {} } });
-    await CollegeCourseModel.updateMany({}, { $set: { minPercentage: 75, minQualification: 'class_12' } });
+    await prisma.collegeCourse.updateMany({ data: { minPercentage: 75, minQualification: 'class_12' } });
     const { id, reference } = await submitEnquiry(w);
-    expect((await EnquiryModel.findById(id).lean())!.studentSnapshot?.marks).toMatchObject({ class10: 91, class12: 82 });
+    expect((await loadEnquiry({ id }))!.studentSnapshot?.marks).toMatchObject({ class10: 91, class12: 82 });
 
     const meera = await makeCounsellor(w, 'meera@example.com');
     const ravi = await makeCounsellor(w, 'ravi@example.com');
@@ -72,8 +72,8 @@ describe('counsellors (phase 4)', () => {
     expect((await meera.c.post(`/api/counsellor/enquiries/${id}/notes`, { body: 'Prefers hostel' })).status).toBe(201);
     expect((await meera.c.patch(`/api/counsellor/enquiries/${id}`, { followUpAt: new Date(Date.now() - 86_400_000).toISOString() })).status).toBe(200);
 
-    const offering = await CollegeCourseModel.findOne().lean();
-    const rec = await meera.c.post(`/api/counsellor/enquiries/${id}/recommendations`, { offerings: [String(offering!._id)], note: 'A good fit for your marks.' });
+    const offering = await prisma.collegeCourse.findFirst();
+    const rec = await meera.c.post(`/api/counsellor/enquiries/${id}/recommendations`, { offerings: [offering!.id], note: 'A good fit for your marks.' });
     expect(rec.status, JSON.stringify(rec.body)).toBe(201);
     const mine = (await w.student.c.get(`/api/enquiries/${reference}`)).body.data;
     const shown = mine.timeline.find((t: { type: string }) => t.type === 'recommendation');
@@ -104,13 +104,13 @@ describe('counsellors (phase 4)', () => {
     const w = await enquiryWorld();
     const a = await makeCounsellor(w, 'asha@example.com');
     const first = await submitEnquiry(w);
-    expect((await EnquiryModel.findById(first.id).lean())!.assignedTo).toBeNull();
+    expect((await loadEnquiry({ id: first.id }))!.assignedTo).toBeNull();
     expect((await w.admin.c.put('/api/admin/settings/site', { crm: { autoAssign: true } })).status).toBe(200);
     const s2 = await registerStudent();
     await s2.c.put('/api/students/me/profile', profile);
     const r = await s2.c.post('/api/enquiries', { idempotencyKey: crypto.randomUUID(), courses: [String(w.p.btech._id)], colleges: [String(w.college._id)], admissionYear: new Date().getFullYear() });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
-    expect(String((await EnquiryModel.findOne({ reference: r.body.data.reference }).lean())!.assignedTo)).toBe(a.id);
+    expect(String((await loadEnquiry({ reference: r.body.data.reference }))!.assignedTo)).toBe(a.id);
     // The setting is never shown to visitors.
     expect((await request(app).get('/api/site')).body.data.crm).toBeUndefined();
   });
@@ -151,7 +151,7 @@ describe('reports, social links and recommendations (phases 6-8)', () => {
   it('student suggestions carry eligibility for the wanted course', async () => {
     const w = await enquiryWorld();
     await w.student.c.put('/api/students/me/profile', { ...profile, marks: { class10: {}, class12: { percentage: 50 }, graduation: {} } });
-    await CollegeCourseModel.updateMany({}, { $set: { minPercentage: 75 } });
+    await prisma.collegeCourse.updateMany({ data: { minPercentage: 75 } });
     await submitEnquiry(w);
     // The enquired college is suggested only when not shortlisted; check the eligibility shape on any item.
     const rec = (await w.student.c.get('/api/students/me/recommendations')).body.data;

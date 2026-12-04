@@ -11,6 +11,8 @@ export const registerBody = z
     email: emailSchema,
     mobile: mobileSchema,
     password: passwordSchema,
+    // The terms and privacy policy checkbox; recorded with the account when ticked.
+    acceptTerms: z.literal(true, { error: 'Please accept the terms to continue' }).optional(),
     // Optional academic details (they start the student's profile).
     qualification: z.enum(QUALIFICATIONS).optional(),
     preferredCourse: optionalText(120),

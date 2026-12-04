@@ -2,7 +2,7 @@
 
 ## Requirements
 - Node.js 20.19 or newer (developed with Node 24) and npm 10+.
-- MongoDB 6+ reachable from this machine (local `mongod` on 127.0.0.1:27017, or MongoDB Atlas).
+- A PostgreSQL database: a Neon project (free plan), or the local one in `docker-compose.dev.yml`.
 
 ## 1. Install
 ```bash
@@ -23,7 +23,8 @@ node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
 
 | Variable | Used by | Notes |
 |---|---|---|
-| `MONGODB_URI` | backend | This project's own database, e.g. `mongodb://127.0.0.1:27017/education_consultancy` |
+| `DATABASE_URL` | backend | PostgreSQL connection string (Neon: the pooled one) |
+| `DIRECT_URL` | backend | Direct connection string, used by migrations |
 | `SESSION_SECRET` | backend | 32+ random characters |
 | `BACKEND_PORT` | backend | 5100 |
 | `FRONTEND_URL` | backend | Allowed CORS origin (http://localhost:3000) |
@@ -44,7 +45,8 @@ npm run dev:frontend   # web only   -> http://localhost:3000
 
 ## 4. Database
 ```bash
-npm run db:check   # shows the database name and collections (read-only)
+npm run prisma:deploy        # creates or updates the tables
+npm run db:check             # shows the database name and tables (read-only)
 npm run seed:catalog         # locations, courses and labelled FICTIONAL sample colleges (adds only what is missing)
 npm run seed:remove-samples  # removes every sample college and its fees, e.g. before going live
 npm run migrate:stage2       # once, when upgrading a Stage 1 database (run after seed:catalog)
@@ -76,7 +78,7 @@ Emails (verification, password reset, admin invitations, notices) go out through
 Until all of these are set, emails are recorded as **Not sent (email not set up)**, never as sent. In development the action link (verification, reset, invitation) is printed in the backend log, so the flows can still be tested.
 
 **How delivery works:**
-- Emails are stored in MongoDB (`emailDeliveryLogs`) and sent by a background worker straight away.
+- Emails are stored in the database (`email_delivery_logs`) and sent by a background worker straight away.
 - On provider errors the worker retries after 1 min, 5 min, 15 min, 1 h and 6 h, then marks the email failed.
 - The queue survives restarts. It is not BullMQ or Redis; see `docs/security.md`.
 - Links containing tokens are stored encrypted.

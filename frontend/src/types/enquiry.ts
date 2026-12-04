@@ -48,6 +48,7 @@ export type Preferences = {
   scholarship: boolean;
   admissionYear: number;
   intake: string;
+  country?: string;
   entranceExamNotes: string;
   counsellingRequest: string;
 };
@@ -98,7 +99,7 @@ export type AdminEnquiry = {
   status: EnquiryStatus;
   statusLabel: string;
   allowedTransitions: EnquiryStatus[];
-  student: { id: string; name: string; email: string; mobile: string | null; city: string; state: string; qualification: string | null; percentage: number | null; passingYear: number | null; entranceExams: Array<{ name: string; score: string; year: number | null }> };
+  student: { id: string; name: string; email: string; mobile: string | null; city: string; state: string; qualification: string | null; percentage: number | null; cgpa?: number | null; cgpaScale?: number | null; passingYear: number | null; entranceExams: Array<{ name: string; score: string; year: number | null }> };
   preferences: Preferences;
   feeEstimates: FeeEstimate[];
   documents: EnquiryDocument[];

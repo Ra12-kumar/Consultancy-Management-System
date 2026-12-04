@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CollegeModel } from '../src/models/College.js';
+import { prisma } from '../src/config/database.js';
 import { makeCollege, seedPlaces } from './catalogFixtures.js';
 import { createAdmin, registerStudent, useTestDb } from './helpers.js';
 
@@ -28,7 +28,7 @@ describe('student shortlist and saved comparisons', () => {
     expect((await arjun.c.del(`/api/students/me/shortlist/${a._id}`)).status).toBe(404);
 
     // A college unpublished after saving shows as unavailable, without its details.
-    await CollegeModel.updateOne({ _id: a._id }, { $set: { status: 'archived' } });
+    await prisma.college.update({ where: { id: a.id }, data: { status: 'archived' } });
     expect((await priya.c.get('/api/students/me/shortlist')).body.data[0].college).toEqual({ id: String(a._id), name: 'alpha', available: false });
     expect((await priya.c.del(`/api/students/me/shortlist/${a._id}`)).status).toBe(200);
   });

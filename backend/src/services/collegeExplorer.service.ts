@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { env } from '../config/env.js';
-import { CourseModel } from '../models/Course.js';
+import { prisma } from '../config/database.js';
 import { logger } from '../utils/logger.js';
 import { verifiedWebsite, websiteHealthReady } from './websiteHealth.service.js';
 
@@ -247,7 +247,7 @@ const ABBREVIATIONS: Record<string, string> = {
 };
 
 export async function branchForCourse(slug: string): Promise<Branch | null> {
-  const course = await CourseModel.findOne({ slug, isActive: true }).select('category').lean();
+  const course = await prisma.course.findFirst({ where: { slug, isActive: true }, select: { category: true } });
   return course ? (CATEGORY_BRANCH[String(course.category ?? '').toLowerCase()] ?? null) : null;
 }
 

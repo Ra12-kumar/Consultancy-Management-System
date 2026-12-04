@@ -73,7 +73,7 @@ describe.skipIf(!url)('Redis cache and shared rate limits', () => {
     expect(Number(blocked.headers['retry-after'])).toBeGreaterThan(0);
     expect(Number(blocked.headers['retry-after'])).toBeLessThanOrEqual(60);
 
-    // Redis gone: public pages still answer (from MongoDB) and limits still apply, per process.
+    // Redis gone: public pages still answer (from PostgreSQL) and limits still apply, per process.
     await disconnectRedis();
     const site = await request(app).get('/api/site');
     expect(site.status).toBe(200);

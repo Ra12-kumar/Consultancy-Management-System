@@ -20,7 +20,7 @@ export default function HealthStatus() {
     tone = "border-warning/40 bg-warning/10";
     dot = "bg-warning";
     title = "API running, database unavailable";
-    detail = "The backend is up but cannot reach MongoDB. Check that MongoDB is running.";
+    detail = "The backend is up but cannot reach the database. Check the internet connection and DATABASE_URL.";
   } else if (health.status === "error") {
     tone = "border-danger/40 bg-danger/10";
     dot = "bg-danger";

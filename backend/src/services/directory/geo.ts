@@ -1,5 +1,4 @@
-import mongoose from 'mongoose';
-import { LocationModel } from '../../models/Location.js';
+import { prisma } from '../../config/database.js';
 
 // All 28 states and 8 union territories, with the region used by the directory's region filters.
 export const REGIONS: Record<string, string> = {
@@ -80,15 +79,19 @@ export const tidyPlace = (raw: string) =>
 
 // Creates (once) the region, state and district locations used by search, and returns their ids.
 export class LocationCache {
-  private ids = new Map<string, mongoose.Types.ObjectId>();
+  private ids = new Map<string, string>();
 
-  private async ensure(slug: string, name: string, kind: 'region' | 'state' | 'district', parents: mongoose.Types.ObjectId[]) {
+  private async ensure(slug: string, name: string, kind: 'region' | 'state' | 'district', parents: string[]) {
     const hit = this.ids.get(slug);
     if (hit) return hit;
-    await LocationModel.updateOne({ slug }, { $setOnInsert: { slug, name, kind, parents } }, { upsert: true });
-    const doc = await LocationModel.findOne({ slug }).select('_id').lean();
-    this.ids.set(slug, doc!._id);
-    return doc!._id;
+    // Created once with its parents; an existing location is left unchanged (like an upsert with $setOnInsert).
+    await prisma.$transaction(async (tx) => {
+      const created = await tx.location.createManyAndReturn({ data: [{ slug, name, kind }], skipDuplicates: true });
+      if (created[0]) await tx.locationParent.createMany({ data: parents.map((parentId, position) => ({ locationId: created[0]!.id, parentId, position })) });
+    });
+    const doc = await prisma.location.findUnique({ where: { slug }, select: { id: true } });
+    this.ids.set(slug, doc!.id);
+    return doc!.id;
   }
 
   // State and district ids plus every ancestor (district -> state -> region), for the college's locationIds.

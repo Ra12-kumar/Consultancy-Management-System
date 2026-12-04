@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { authenticate, requirePermission, requireRole, requireVerifiedEmail } from '../middleware/auth.js';
+import { submitLimiter, uploadLimiter } from '../middleware/rateLimits.js';
 import { validate } from '../middleware/validate.js';
 import { FEEDBACK_CATEGORIES, FEEDBACK_STATUSES, DATA_REQUEST_STATUSES } from '../models/Support.js';
 import { singleUpload, streamFile } from '../services/files.service.js';
@@ -21,10 +22,10 @@ filesRouter.get('/:id', authenticate, validate(idParams), async (req, res) => st
 
 // ---- Student uploads (mounted on /api/students and /api/enquiries) ----
 export const studentSupportRouter = Router();
-studentSupportRouter.put('/me/photo', ...student, singleUpload(2), async (req, res) => sendSuccess(res, await s.setMyPhoto(req)));
+studentSupportRouter.put('/me/photo', ...student, uploadLimiter, singleUpload(2), async (req, res) => sendSuccess(res, await s.setMyPhoto(req)));
 studentSupportRouter.delete('/me/photo', ...student, async (req, res) => sendSuccess(res, await s.removeMyPhoto(req)));
 studentSupportRouter.get('/me/data-requests', ...student, async (req, res) => sendSuccess(res, await s.myDataRequests(req)));
-studentSupportRouter.post('/me/data-requests', ...student, validate({ body: z.object({ type: z.enum(['correction', 'deletion']), details: text(2000).default('') }).strict() }), async (req, res) =>
+studentSupportRouter.post('/me/data-requests', ...student, submitLimiter, validate({ body: z.object({ type: z.enum(['correction', 'deletion']), details: text(2000).default('') }).strict() }), async (req, res) =>
   sendSuccess(res, await s.createDataRequest(req, v(req).body), { status: 201 }),
 );
 studentSupportRouter.post('/me/data-requests/:reference/cancel', ...student, validate({ params: z.object({ reference: z.string().regex(/^DRQ-\d{4}-\d{6}$/) }).strict() }), async (req, res) =>
@@ -36,6 +37,7 @@ enquiryDocumentRouter.post(
   '/:reference/documents/:docId/files',
   ...student,
   requireVerifiedEmail,
+  uploadLimiter,
   validate({ params: z.object({ reference: z.string().trim().toUpperCase().regex(/^ENQ-\d{4}-\d{6}$/), docId: objectIdSchema }).strict() }),
   singleUpload(5),
   async (req, res) => sendSuccess(res, await s.uploadEnquiryDocument(req, v(req).params.reference, v(req).params.docId), { status: 201 }),
@@ -47,10 +49,11 @@ feedbackRouter.get('/', ...student, async (req, res) => sendSuccess(res, await s
 feedbackRouter.post(
   '/',
   ...student,
+  submitLimiter,
   validate({ body: z.object({ rating: z.number().int().min(1).max(5), category: z.enum(FEEDBACK_CATEGORIES), message: text(2000).min(5, 'Write a few words'), enquiry: objectIdSchema.nullable().optional(), publishConsent: z.boolean().default(false) }).strict() }),
   async (req, res) => sendSuccess(res, await s.submitFeedback(req, v(req).body), { status: 201 }),
 );
-feedbackRouter.post('/:id/messages', ...student, validate({ ...idParams, body: z.object({ body: text(2000).min(1) }).strict() }), async (req, res) => sendSuccess(res, await s.studentFollowUp(req, v(req).params.id, v(req).body.body)));
+feedbackRouter.post('/:id/messages', ...student, submitLimiter, validate({ ...idParams, body: z.object({ body: text(2000).min(1) }).strict() }), async (req, res) => sendSuccess(res, await s.studentFollowUp(req, v(req).params.id, v(req).body.body)));
 feedbackRouter.patch('/:id/consent', ...student, validate({ ...idParams, body: z.object({ publishConsent: z.boolean() }).strict() }), async (req, res) => sendSuccess(res, await s.setConsent(req, v(req).params.id, v(req).body.publishConsent)));
 
 export const testimonialsRouter = Router();

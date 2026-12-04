@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { setMailTransport } from '../src/config/mail.js';
-import { EmailDeliveryModel } from '../src/models/EmailDelivery.js';
+import { prisma } from '../src/config/database.js';
 import { processEmailQueue } from '../src/services/emailWorker.js';
 import { client, codeFromEmail, outbox, useTestDb } from './helpers.js';
 
@@ -44,7 +44,7 @@ describe('OTP delivery status', () => {
 
     // Recorded honestly as not sent; the code is never in the outbox record or the response.
     await processEmailQueue();
-    const d = await EmailDeliveryModel.findOne({ to: 'asha@example.com' }).select('+secretParams').lean();
+    const d = await prisma.emailDelivery.findFirst({ where: { to: 'asha@example.com' } });
     expect(d).toMatchObject({ status: 'not_sent_unconfigured', providerMessageId: null });
     expect(Object.keys(res.body.data).sort()).toEqual(['emailDelivery', 'message']);
     expect(String(d!.secretParams)).not.toMatch(/"code"/);
@@ -54,7 +54,7 @@ describe('OTP delivery status', () => {
     await client().post('/api/auth/register', student('kiran@example.com'));
     const code = await codeFromEmail('kiran@example.com');
     expect(code).toMatch(/^\d{6}$/);
-    const d = await EmailDeliveryModel.findOne({ to: 'kiran@example.com' }).lean();
+    const d = await prisma.emailDelivery.findFirst({ where: { to: 'kiran@example.com' } });
     expect(d).toMatchObject({ template: 'welcome_verify', status: 'sent', providerMessageId: expect.any(String) });
   });
 
@@ -62,20 +62,20 @@ describe('OTP delivery status', () => {
     providerFails(Object.assign(new Error(`Invalid login: 535 5.7.8 Authentication failed for ${KEY}`), { responseCode: 535 }));
     await client().post('/api/auth/register', student('kiran@example.com'));
     await processEmailQueue();
-    let d = await EmailDeliveryModel.findOne({ to: 'kiran@example.com' }).lean();
+    let d = await prisma.emailDelivery.findFirst({ where: { to: 'kiran@example.com' } });
     expect(d).toMatchObject({ status: 'retrying', attempts: 1 });
     expect(d!.lastError).toMatch(/535/);
     expect(d!.lastError).not.toContain(KEY);
 
     // The retry succeeds once the provider recovers.
     await processEmailQueue(new Date(d!.nextAttemptAt.getTime() + 1));
-    d = await EmailDeliveryModel.findOne({ to: 'kiran@example.com' }).lean();
+    d = await prisma.emailDelivery.findFirst({ where: { to: 'kiran@example.com' } });
     expect(d).toMatchObject({ status: 'sent', attempts: 2 });
 
     providerFails(Object.assign(new Error('Connection timeout'), { code: 'ETIMEDOUT' }));
     await client().post('/api/auth/register', student('asha@example.com'));
     await processEmailQueue();
-    expect(await EmailDeliveryModel.findOne({ to: 'asha@example.com' }).lean()).toMatchObject({ status: 'retrying', lastError: expect.stringMatching(/timeout/) });
+    expect(await prisma.emailDelivery.findFirst({ where: { to: 'asha@example.com' } })).toMatchObject({ status: 'retrying', lastError: expect.stringMatching(/timeout/) });
   });
 
   it('a permanent provider rejection (bad recipient or unverified sender) ends as failed, not sent', async () => {
@@ -86,9 +86,9 @@ describe('OTP delivery status', () => {
     });
     await client().post('/api/auth/register', student('kiran@example.com'));
     await processEmailQueue();
-    let d = await EmailDeliveryModel.findOne({ to: 'kiran@example.com' }).lean();
+    let d = await prisma.emailDelivery.findFirst({ where: { to: 'kiran@example.com' } });
     await processEmailQueue(new Date(d!.nextAttemptAt.getTime() + 1));
-    d = await EmailDeliveryModel.findOne({ to: 'kiran@example.com' }).lean();
+    d = await prisma.emailDelivery.findFirst({ where: { to: 'kiran@example.com' } });
     expect(d).toMatchObject({ status: 'failed', attempts: 2, providerMessageId: null });
     expect(d!.lastError).toMatch(/550/);
   });
