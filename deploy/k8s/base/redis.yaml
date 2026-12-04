@@ -14,6 +14,8 @@ spec:
     metadata:
       labels: { app.kubernetes.io/name: redis, app.kubernetes.io/part-of: education-consultancy }
     spec:
+      # The app never calls the Kubernetes API, so no cluster credential is placed in the pod.
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 999

@@ -17,6 +17,8 @@ spec:
     metadata:
       labels: { app.kubernetes.io/name: api, app.kubernetes.io/part-of: education-consultancy }
     spec:
+      # The app never calls the Kubernetes API, so no cluster credential is placed in the pod.
+      automountServiceAccountToken: false
       # The API finishes in-flight requests within 8 s of SIGTERM; give it a little more.
       terminationGracePeriodSeconds: 20
       securityContext:

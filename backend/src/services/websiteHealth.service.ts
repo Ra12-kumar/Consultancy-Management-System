@@ -78,15 +78,22 @@ export function verifiedWebsite(name: string, url: string | null): string | null
 
 // True for addresses that are not on the public internet: loopback, private networks, link-local (including the
 // cloud metadata address 169.254.169.254), carrier-grade NAT, benchmarking, multicast and reserved ranges.
+// A BlockList compares the address itself, not its spelling: the IPv4 rules also cover IPv4-mapped IPv6 in any
+// notation (the URL parser writes [::ffff:127.0.0.1] as [::ffff:7f00:1]).
+const NOT_PUBLIC = new net.BlockList();
+for (const [address, prefix] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 16], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 3]] as const) {
+  NOT_PUBLIC.addSubnet(address, prefix, 'ipv4');
+}
+// Unspecified, loopback and IPv4-compatible; NAT64 and 6to4 (both can lead to a private IPv4 address); discard,
+// unique local, link-local, site-local and multicast.
+for (const [address, prefix] of [['::', 96], ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['2002::', 16], ['100::', 64], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8]] as const) {
+  NOT_PUBLIC.addSubnet(address, prefix, 'ipv6');
+}
+
 export function isPrivateAddress(ip: string): boolean {
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
-  if (mapped) return isPrivateAddress(mapped[1]!);
-  if (net.isIPv4(ip)) {
-    const [a, b] = ip.split('.').map(Number) as [number, number];
-    return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 198 && (b === 18 || b === 19)) || (a === 192 && b === 0);
-  }
-  const v6 = ip.toLowerCase();
-  return v6 === '::' || v6 === '::1' || /^f[cd]/.test(v6) || /^fe[89ab]/.test(v6) || /^ff/.test(v6);
+  const version = net.isIP(ip);
+  // Anything that is not a plain address is never opened.
+  return version === 0 || NOT_PUBLIC.check(ip, version === 4 ? 'ipv4' : 'ipv6');
 }
 
 const LOCAL_NAMES = /(^localhost$|\.localhost$|\.local$|\.internal$|\.lan$|\.home\.arpa$|\.intranet$)/i;
