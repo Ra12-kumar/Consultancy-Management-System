@@ -33,6 +33,8 @@ node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
 
 | `UPLOAD_DIR` | backend | Private upload folder (default `storage/uploads`, git-ignored). Never a public folder. |
 | `API_DOCS` | backend | Swagger UI at `/api/docs`; on by default outside production |
+| `WEBSITE_CHECK` | backend | `true` (default) checks the college website links in the background; `false` turns it off (use on small hosts or hosts whose disk is wiped on restart) |
+| `WEBSITE_CHECK_DELAY_SECONDS` | backend | Wait before the background check starts (default 0) |
 
 The backend refuses to start with missing or invalid settings and lists the variable names (never their values).
 

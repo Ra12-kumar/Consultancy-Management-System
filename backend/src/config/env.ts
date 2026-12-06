@@ -66,6 +66,11 @@ const schema = z
     // Private file storage (photos, documents). Relative paths are resolved from the project root; keep it
     // outside any public web folder.
     UPLOAD_DIR: z.preprocess(emptyToUndefined, z.string().default('storage/uploads')),
+    // College website check (14,000+ links, runs in the background after the server is listening). On by default.
+    // Set WEBSITE_CHECK=false on hosts with little CPU or a disk that is wiped on restart (the saved results would be
+    // lost and every restart would start the whole check again); WEBSITE_CHECK_DELAY_SECONDS waits before it starts.
+    WEBSITE_CHECK: z.preprocess(emptyToUndefined, z.enum(["true", "false"]).default("true")),
+    WEBSITE_CHECK_DELAY_SECONDS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(0).max(3600).default(0)),
     // Swagger UI at /api/docs: on by default outside production.
     API_DOCS: z.preprocess(emptyToUndefined, z.enum(['true', 'false']).optional()),
     // Razorpay (online payment of the consultancy service charge). Payments stay off until all are set.
@@ -119,6 +124,7 @@ function load() {
     smtpConfigured: missingSmtp.length === 0,
     smtpMissing: missingSmtp,
     uploadDir: path.resolve(projectRoot, data.UPLOAD_DIR),
+    websiteCheck: data.WEBSITE_CHECK === "true",
     paymentsConfigured: Boolean(data.RAZORPAY_KEY_ID && data.RAZORPAY_KEY_SECRET),
     collegeDbConfigured: Boolean(data.COLLEGEDB_API_KEY),
     apiDocs: data.API_DOCS ? data.API_DOCS === 'true' : data.NODE_ENV !== 'production',

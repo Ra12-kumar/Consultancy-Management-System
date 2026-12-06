@@ -66,8 +66,9 @@ async function start() {
   await loadTemplateOverrides();
   startEmailWorker();
   startAppointmentReminders();
-  // College finder websites: verified in the background when never checked or older than 14 days.
-  void scheduleWebsiteChecks(explorerColleges);
+  // College finder websites: verified in the background when never checked or older than 14 days. WEBSITE_CHECK=false
+  // turns it off; WEBSITE_CHECK_DELAY_SECONDS starts it later so a small host can pass its health check first.
+  if (env.websiteCheck) setTimeout(() => void scheduleWebsiteChecks(explorerColleges), env.WEBSITE_CHECK_DELAY_SECONDS * 1000).unref();
   // College directory imports: release jobs a restart interrupted, then run anything queued.
   await recoverInterruptedImports();
   kickImports();
