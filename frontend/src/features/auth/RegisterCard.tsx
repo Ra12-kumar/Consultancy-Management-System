@@ -12,7 +12,7 @@ import { ACCOUNT_TYPES, validateRegistration } from "./RegisterForm";
 
 // Compact registration page from the client design: a focused card (no site header or footer) with the account
 // type, name, email, mobile, password and the terms checkbox. It sends the same request as RegisterForm and uses
-// the same validation rules, so the server-side rules (10+ character password, invitation codes for staff) apply.
+// the same validation rules, so the server-side rules (10+ character password, invitation codes for admins) apply.
 type Type = (typeof ACCOUNT_TYPES)[number][0];
 type Errors = Partial<Record<"name" | "email" | "mobile" | "password" | "inviteCode" | "terms", string>>;
 
@@ -84,7 +84,7 @@ export default function RegisterCard() {
         <form onSubmit={submit} className="mt-5 space-y-4" noValidate>
           <fieldset>
             <legend className="text-sm font-semibold">I am a</legend>
-            <div className="mt-2 grid grid-cols-3 gap-2">
+            <div className="mt-2 grid grid-cols-2 gap-2">
               {ACCOUNT_TYPES.map(([value, label, hint]) => (
                 <label key={value} className={`flex cursor-pointer flex-col gap-1 rounded-xl border p-2.5 text-xs ${type === value ? "border-accent bg-accent/10" : "border-line"}`}>
                   <span className="flex items-center gap-1.5 font-semibold">

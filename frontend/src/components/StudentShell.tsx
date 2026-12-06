@@ -78,9 +78,9 @@ function Workspace({ children }: { children: ReactNode }) {
   return (
     <Frame>
       <aside className="hidden w-56 shrink-0 flex-col border-r border-line bg-surface px-3 py-4 lg:flex">
-        <Link href="/student" aria-label="UDPATH Education Consultancy dashboard" className="px-2">
+        <Link href="/student" aria-label="UddanPath Consultancy dashboard" className="px-2">
           {/* eslint-disable-next-line @next/next/no-img-element -- local logo */}
-          <img src="/udan/udpath-logo.png" alt="UDPATH Education Consultancy" width={1536} height={1024} className="h-14 w-auto rounded-lg" />
+          <img src="/udan/udpath-logo.png" alt="UddanPath Consultancy" width={1536} height={1024} className="h-14 w-auto rounded-lg" />
         </Link>
         <p className="mt-6 px-3 text-[10px] font-semibold tracking-widest text-muted uppercase">Workspace</p>
         <nav aria-label="Student sections" className="mt-2 flex-1 overflow-y-auto">
@@ -125,7 +125,7 @@ function Workspace({ children }: { children: ReactNode }) {
         <header className="flex items-center gap-3 border-b border-line bg-surface px-4 py-2.5 sm:px-6">
           <Link href="/student" aria-label="Dashboard" className="shrink-0 lg:hidden">
             {/* eslint-disable-next-line @next/next/no-img-element -- local logo */}
-            <img src="/udan/udpath-logo.png" alt="UDPATH" width={1536} height={1024} className="h-10 w-auto rounded-lg" />
+            <img src="/udan/udpath-logo.png" alt="UddanPath Consultancy" width={1536} height={1024} className="h-10 w-auto rounded-lg" />
           </Link>
           <form onSubmit={search} role="search" className="min-w-0 flex-1 sm:max-w-md">
             <label htmlFor="student-search" className="sr-only">

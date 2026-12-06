@@ -9,13 +9,13 @@ import { emailProblem, mobileProblem, nameProblem, passwordProblem } from "@/lib
 import { apiPost, fieldErrors } from "@/services/api";
 import type { ApiError } from "@/types/api";
 
-type AccountType = "student" | "counsellor" | "admin";
+type AccountType = "student" | "admin";
 type Form = { name: string; email: string; mobile: string; password: string; confirm: string; qualification: string; preferredCourse: string; preferredLocation: string; accountType: AccountType; inviteCode: string };
 
-// Students register freely; counsellors and admins need an invitation code from an administrator.
+// Students register freely; admins need an invitation code from an administrator. Counsellors cannot sign
+// themselves up: only an admin creates their accounts.
 export const ACCOUNT_TYPES: Array<[AccountType, string, string]> = [
   ["student", "Student", "Find colleges and get admission help"],
-  ["counsellor", "Counsellor", "Needs an invitation code"],
   ["admin", "Admin", "Needs an invitation code"],
 ];
 
@@ -43,8 +43,8 @@ export function validateRegistration(f: Pick<Form, "name" | "email" | "mobile" |
   return errors;
 }
 
-// Registration: a student account by default. Counsellor and admin accounts need a valid invitation code; the
-// server takes the role from the code, never from this form.
+// Registration: a student account by default. Admin accounts need a valid invitation code; the server takes
+// the role from the code, never from this form.
 export default function RegisterForm() {
   const [form, setForm] = useState<Form>({ name: "", email: "", mobile: "", password: "", confirm: "", qualification: "", preferredCourse: "", preferredLocation: "", accountType: "student", inviteCode: "" });
   const staff = form.accountType !== "student";
@@ -80,7 +80,7 @@ export default function RegisterForm() {
     <form onSubmit={submit} className="space-y-4" noValidate>
       <fieldset>
         <legend className="text-sm font-semibold">I am a</legend>
-        <div className="mt-2 grid gap-2 sm:grid-cols-3">
+        <div className="mt-2 grid gap-2 sm:grid-cols-2">
           {ACCOUNT_TYPES.map(([value, label, hint]) => (
             <label key={value} className={`flex cursor-pointer items-start gap-2 rounded-xl border p-3 text-sm ${form.accountType === value ? "border-accent bg-accent/10" : "border-line"}`}>
               <input type="radio" name="accountType" value={value} checked={form.accountType === value} onChange={() => setForm((f) => ({ ...f, accountType: value }))} className="mt-0.5" />

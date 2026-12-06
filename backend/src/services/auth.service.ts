@@ -16,6 +16,7 @@ import { cancelTokens, consumeToken, issueToken, peekToken } from './token.servi
 import { checkInviteCode, redeemInviteCode } from './inviteCode.service.js';
 
 const link = (path: string, token?: string) => `${env.FRONTEND_URL.replace(/\/+$/, '')}${path}${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+const ANONYMOUS = { user: null, role: 'anonymous', label: 'Anonymous' };
 const badLogin = () => new ApiError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect');
 
 const invalidCode = () => new ApiError(400, 'INVALID_CODE', 'This code is incorrect or has expired. Check the latest email from us or request a new code.');
@@ -42,7 +43,8 @@ const emailTaken = () => new ApiError(409, 'EMAIL_EXISTS', 'This email is alread
 
 export async function register(input: Registration, req: Request) {
   await assertEmailDomainAcceptsMail(input.email);
-  if (input.accountType && input.accountType !== 'student') return registerStaff({ ...input, accountType: input.accountType }, req);
+  if (input.accountType === 'counsellor') throw new ApiError(403, 'COUNSELLOR_SIGNUP_DISABLED', 'Counsellor accounts are created by an administrator. Please ask your administrator for an account.');
+  if (input.accountType === 'admin') return registerAdmin(input, req);
   if (await prisma.user.findUnique({ where: { email: input.email }, select: { id: true } })) throw emailTaken();
   const passwordHash = await hashPassword(input.password);
   let user;
@@ -68,11 +70,11 @@ export async function register(input: Registration, req: Request) {
   await audit({ user: user.id, role: 'student', label: user.email }, 'auth.register', { type: 'user', id: user.id }, req);
 }
 
-// Staff sign-up (Counsellor or Admin): only with a valid single-use invitation code. The role and permissions
+// Admin sign-up: only with a valid single-use invitation code. The role and permissions
 // come from the code, never from the request; the email must still be verified with the emailed code.
-async function registerStaff(input: Registration & { accountType: 'counsellor' | 'admin' }, req: Request) {
-  if (!input.inviteCode) throw new ApiError(403, 'INVITE_REQUIRED', 'An invitation code from an administrator is needed to register as a counsellor or admin.');
-  const invite = await checkInviteCode(input.inviteCode, input.accountType, input.email);
+async function registerAdmin(input: Registration, req: Request) {
+  if (!input.inviteCode) throw new ApiError(403, 'INVITE_REQUIRED', 'An invitation code from an administrator is needed to register as an admin.');
+  const invite = await checkInviteCode(input.inviteCode, 'admin', input.email);
   // The code is not used up when the email is taken.
   if (await prisma.user.findUnique({ where: { email: input.email }, select: { id: true } })) throw emailTaken();
   const passwordHash = await hashPassword(input.password);
@@ -80,7 +82,7 @@ async function registerStaff(input: Registration & { accountType: 'counsellor' |
   try {
     // The account and the used invitation code are saved together, or neither is.
     user = await runAtomically(async (tx) => {
-      const created = await tx.user.create({ data: { name: input.name, email: input.email, mobile: input.mobile, passwordHash, role: invite.role, permissions: invite.role === 'admin' ? invite.permissions : [], ...consent(input) } });
+      const created = await tx.user.create({ data: { name: input.name, email: input.email, mobile: input.mobile, passwordHash, role: 'admin', permissions: invite.permissions, ...consent(input) } });
       await redeemInviteCode(tx, invite.id, created.id);
       return created;
     });
@@ -96,16 +98,25 @@ export async function login({ email, password }: { email: string; password: stri
   const user = await prisma.user.findUnique({ where: { email } });
   if (!user) {
     await burnPasswordCheck(password);
+    await audit(ANONYMOUS, 'auth.login_failed', null, req, { reason: 'unknown_account' });
     throw badLogin();
   }
+  // Sign-in attempts are recorded; the password itself never is.
+  const refused = (reason: string) => audit({ ...ANONYMOUS, label: user.email }, 'auth.login_failed', { type: 'user', id: user.id }, req, { reason });
   if (user.lockedUntil && user.lockedUntil > new Date()) {
     await burnPasswordCheck(password);
+    await refused('locked');
     throw new ApiError(429, 'ACCOUNT_LOCKED', 'Too many failed sign-ins. Please wait 15 minutes or reset your password.');
   }
   const ok = await verifyPassword(user.passwordHash, password);
   if (!ok || user.status !== 'active') {
     if (!ok) await recordFailedAttempt(user.id);
+    await refused(ok ? 'inactive_account' : 'wrong_password');
     throw badLogin();
+  }
+  if (user.mustChangePassword && user.tempPasswordExpiresAt && user.tempPasswordExpiresAt <= new Date()) {
+    await refused('temporary_password_expired');
+    throw new ApiError(403, 'TEMP_PASSWORD_EXPIRED', 'Your temporary password has expired. Use "Forgot password?" to choose a new one.');
   }
   // Nobody signs in before verifying their email (invited admins verify through their set-password link).
   // Only someone with the right password learns this, and they get a fresh code (subject to the resend limits).
@@ -160,6 +171,7 @@ export async function resendVerification(email: string) {
 export async function forgotPassword(email: string) {
   const user = await prisma.user.findFirst({ where: { email, status: 'active' } });
   if (!user) return;
+  await audit({ ...ANONYMOUS, label: user.email }, 'auth.password_reset_requested', { type: 'user', id: user.id });
   const { token, id } = await issueToken(user.id, 'reset_password');
   await enqueueEmail({ to: user.email, template: 'reset_password', params: { name: user.name }, secretParams: { link: link('/reset-password', token) }, dedupeKey: `reset:${id}` });
 }
@@ -183,7 +195,7 @@ async function applyNewPassword(token: string, type: 'reset_password' | 'set_pas
   const now = new Date();
   // The link came to this mailbox, so it also proves the email address (the first verification time is kept).
   const rows = await prisma.$queryRaw<Array<{ id: string }>>`
-    UPDATE users SET "passwordHash" = ${passwordHash}, "passwordChangedAt" = ${now}, "failedLogins" = 0, "lockedUntil" = NULL,
+    UPDATE users SET "passwordHash" = ${passwordHash}, "passwordChangedAt" = ${now}, "mustChangePassword" = false, "tempPasswordExpiresAt" = NULL, "failedLogins" = 0, "lockedUntil" = NULL,
       "emailVerifiedAt" = COALESCE("emailVerifiedAt", ${now}), "updatedAt" = ${now}
     WHERE id = ${userId} AND status = 'active' RETURNING id`;
   const user = rows.length ? await prisma.user.findUnique({ where: { id: userId } }) : null;
@@ -202,7 +214,7 @@ export async function changePassword(userId: string, { currentPassword, newPassw
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user || !(await verifyPassword(user.passwordHash, currentPassword))) throw new ApiError(422, 'WRONG_PASSWORD', 'Your current password is not correct', [{ field: 'currentPassword', message: 'Your current password is not correct' }]);
   refuseEmailAsPassword(newPassword, user.email, 'newPassword');
-  await prisma.user.update({ where: { id: user.id }, data: { passwordHash: await hashPassword(newPassword), passwordChangedAt: new Date() } });
+  await prisma.user.update({ where: { id: user.id }, data: { passwordHash: await hashPassword(newPassword), passwordChangedAt: new Date(), mustChangePassword: false, tempPasswordExpiresAt: null } });
   // A reset or set-password link sent earlier must not be able to replace the new password.
   await cancelTokens(user.id, ['reset_password', 'set_password']);
   // Every other device is signed out; this one gets a fresh session.

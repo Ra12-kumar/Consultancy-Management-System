@@ -22,11 +22,15 @@ declare module 'express-serve-static-core' {
   }
 }
 
+// All that an account with a temporary password may do until it has chosen its own.
+const BEFORE_PASSWORD_CHANGE = new Set(['/api/auth/me', '/api/auth/change-password', '/api/auth/logout', '/api/auth/logout-all']);
+
 // Requires a valid session cookie. The user (and role) always come from the database, never the request.
 export async function authenticate(req: Request, _res: Response, next: NextFunction) {
   const found = await sessionUser(req);
   if (!found) return next(ApiError.unauthorized('Please sign in to continue'));
   const u = found.user;
+  if (u.mustChangePassword && !BEFORE_PASSWORD_CHANGE.has(`${req.baseUrl}${req.path}`)) return next(new ApiError(403, 'PASSWORD_CHANGE_REQUIRED', 'Choose your own password to continue.'));
   const mfaSetupRequired = env.ADMIN_MFA_REQUIRED && u.role === 'admin' && !u.mfaEnabled;
   req.user = {
     id: u.id,

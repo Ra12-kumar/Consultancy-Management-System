@@ -70,7 +70,7 @@ export const toStudentEvent = (ev: Lean) => ({
   toStatus: (ev.toStatus as EnquiryStatus | null) ?? null,
   statusLabel: ev.toStatus ? STUDENT_LABELS[ev.toStatus as EnquiryStatus] : null,
   body: ev.body as string,
-  by: ev.actor?.role === 'student' ? 'You' : (ev.actor?.name ?? 'Udaan team'),
+  by: ev.actor?.role === 'student' ? 'You' : (ev.actor?.name ?? 'UddanPath Consultancy team'),
   createdAt: ev.createdAt as Date,
   // Courses suggested by the counsellor, with the eligibility worked out when they were suggested.
   ...(ev.type === 'recommendation' && { recommendations: ((ev.meta as { items?: unknown[] } | null)?.items ?? []) as Array<Record<string, unknown>> }),

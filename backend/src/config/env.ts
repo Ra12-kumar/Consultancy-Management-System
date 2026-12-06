@@ -25,7 +25,7 @@ const csv = z.preprocess(emptyToUndefined, z.string().default('')).transform((v)
 const schema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-    APP_NAME: z.string().default('Udaan'),
+    APP_NAME: z.string().default('UddanPath Consultancy'),
     BACKEND_PORT: z.coerce.number().int().min(1).max(65535).default(5100),
     FRONTEND_URL: z.string().url().default('http://localhost:3000'),
     // Browser origins allowed to call the API (CORS) and to send cookie-authenticated writes (CSRF check).
@@ -55,7 +55,7 @@ const schema = z
     SMTP_USER: optionalString,
     SMTP_PASS: optionalString,
     EMAIL_FROM: z.preprocess(emptyToUndefined, z.string().email('must be an email address').optional()),
-    EMAIL_FROM_NAME: z.string().default('Udaan'),
+    EMAIL_FROM_NAME: z.string().default('UddanPath Consultancy'),
     // Registration refuses email domains that cannot receive mail (DNS check). Set to false to turn it off.
     EMAIL_DOMAIN_CHECK: z.preprocess(emptyToUndefined, z.enum(['true', 'false']).optional()),
     // Brevo transactional email API key (xkeysib-…). With EMAIL_FROM (a Brevo-verified sender) it is used

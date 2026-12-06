@@ -92,9 +92,13 @@ Until all of these are set, emails are recorded as **Not sent (email not set up)
 - Codes and links reach students only if SMTP is configured (section 6). Without it, emails are recorded as "not sent" and nobody can verify, so configure email before going live.
 
 ## 7a. Counsellor and admin accounts
-- The sign-up page offers **Student** (default), **Counsellor** and **Admin**. Counsellor and Admin need a single-use invitation code.
+- **Counsellors cannot sign up.** An admin with the Administrators permission creates, edits, activates, deactivates and deletes their accounts at Admin > Counsellors.
+- Creating one shows a **temporary password once** (valid 72 hours; only its hash is stored) and emails a set-password link. A counsellor who signs in with the temporary password must choose their own before anything else works.
+- Counsellors reset a forgotten password at `/forgot-password` (single-use link, 30 minutes; signs out every device).
+- Deleting an account removes its sign-in and contact details, ends its sessions, unassigns open work and keeps the history.
+- The sign-up page offers **Student** (default) and **Admin**. Admin needs a single-use invitation code.
 - An admin with the Administrators permission makes codes at Admin > Administrators > Invitation codes (shown once; can be limited to one email; 1-30 days; revocable).
-- For testing, someone with server access can run `npm run invite:create -- --role counsellor` (or `--role admin`, which gets every permission).
+- For testing, someone with server access can run `npm run invite:create -- --role admin` (the admin gets every permission).
 - Every new account verifies its email with the emailed 6-digit code. Counsellors land on /counsellor, admins on /admin, students on /student.
 
 ## 8. First administrator

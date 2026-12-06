@@ -1,4 +1,4 @@
-// The previous home page, kept unrouted so it can be restored; "/" now shows the Udaan landing page.
+// The previous home page, kept unrouted so it can be restored; "/" now shows the UddanPath Consultancy landing page.
 import Link from "next/link";
 import { ButtonLink } from "@/components/ui/Button";
 import CampusIllustration from "@/features/home/CampusIllustration";

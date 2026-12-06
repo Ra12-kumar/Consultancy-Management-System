@@ -28,7 +28,7 @@ beforeEach(() => {
   vi.mocked(apiGet).mockImplementation(((path: string) => Promise.resolve(path.endsWith("/branches") ? { commerce: "Commerce", law: "Law" } : result)) as never);
 });
 
-describe("Udaan college finder", () => {
+describe("UddanPath Consultancy college finder", () => {
   it("shortens names to initials and lists page links with gaps", () => {
     expect(initials("Bengaluru Institute of Technology, Bengaluru")).toBe("BIT");
     expect(initials("Bengaluru Dr. B.R. Ambedkar School of Economics")).toBe("BE");

@@ -1,4 +1,6 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import type { Request, Response } from 'express';
+import { env } from '../config/env.js';
 import { mailStatus } from '../config/mail.js';
 import { prisma } from '../config/database.js';
 import { toPublicUser } from '../models/User.js';
@@ -58,7 +60,8 @@ export function emailDelivery(_req: Request, res: Response) {
 }
 
 export async function forgotPassword(req: Request, res: Response) {
-  await auth.forgotPassword(body<{ email: string }>(req).email);
+  // A minimum answer time, so a known address cannot be told apart by how quickly the reply comes.
+  await Promise.all([auth.forgotPassword(body<{ email: string }>(req).email), delay(env.NODE_ENV === 'test' ? 0 : 1500)]);
   sendSuccess(res, { message: 'If an account exists for that email, we have sent a password reset link.' });
 }
 

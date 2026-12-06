@@ -1,10 +1,11 @@
 import type { Request } from 'express';
 import { env } from '../config/env.js';
-import { Prisma, prisma } from '../config/database.js';
+import { isUniqueViolation, Prisma, prisma, runAtomically } from '../config/database.js';
 import { FINISHED_STATUSES, type EnquiryStatus } from '../models/Enquiry.js';
 import { toPublicUser } from '../models/User.js';
 import { ApiError } from '../utils/ApiError.js';
 import { isObjectId } from '../utils/ids.js';
+import { generateTemporaryPassword, hashPassword } from '../utils/password.js';
 import { legacyOffering } from './legacy.js';
 import { actorFrom, audit } from './audit.service.js';
 import { enqueueEmail } from './email.service.js';
@@ -17,7 +18,7 @@ import { marksOf } from './student.service.js';
 import { issueToken } from './token.service.js';
 
 // Counsellors: accounts with role "counsellor" that work only on the enquiries assigned to them. Admins manage
-// them (create, edit, activate/deactivate), assign work and see each counsellor's performance.
+// them (create, edit, activate/deactivate, delete), assign work and see each counsellor's performance.
 
 type Lean = Record<string, any> & { _id: string }; // eslint-disable-line @typescript-eslint/no-explicit-any
 const frontend = (path: string) => `${env.FRONTEND_URL.replace(/\/+$/, '')}${path}`;
@@ -152,7 +153,7 @@ export async function eligibilityCheck(id: string, req: Request, offeringIds: st
 // ---- Admin: counsellor accounts and performance ----
 
 export async function performance(range: { from?: Date; to?: Date } = {}) {
-  const people = await prisma.user.findMany({ where: { role: 'counsellor' }, orderBy: [{ name: 'asc' }, { id: 'asc' }] });
+  const people = await prisma.user.findMany({ where: { role: 'counsellor', status: { not: 'deleted' } }, orderBy: [{ name: 'asc' }, { id: 'asc' }] });
   const ids = people.map((p) => p.id);
   const { start } = admin.istDay();
   const rows = ids.length
@@ -181,20 +182,36 @@ export async function performance(range: { from?: Date; to?: Date } = {}) {
   });
 }
 
-// Creates a counsellor with no password; they set it from an emailed single-use link (like admin invitations).
+// How long a temporary password can be used for the first sign-in.
+const TEMP_PASSWORD_MS = 72 * 60 * 60_000;
+
+// Only an admin creates counsellors. The account gets a random temporary password, returned this one time for the
+// admin to hand over (only its hash is stored) and to be changed at the first sign-in. The counsellor is also
+// emailed a single-use link to set a password directly; the password itself is never emailed.
 export async function createCounsellor(input: { name: string; email: string; mobile?: string }, req: Request) {
-  if (await prisma.user.findUnique({ where: { email: input.email }, select: { id: true } })) throw new ApiError(409, 'EMAIL_IN_USE', 'An account with this email already exists');
-  const user = await prisma.user.create({ data: { name: input.name, email: input.email, mobile: input.mobile || null, role: 'counsellor', permissions: [], passwordHash: null } });
+  const inUse = () => new ApiError(409, 'EMAIL_IN_USE', 'An account with this email already exists');
+  if (await prisma.user.findUnique({ where: { email: input.email }, select: { id: true } })) throw inUse();
+  const temporaryPassword = generateTemporaryPassword();
+  const temporaryPasswordExpiresAt = new Date(Date.now() + TEMP_PASSWORD_MS);
+  let user;
+  try {
+    user = await prisma.user.create({
+      data: { name: input.name, email: input.email, mobile: input.mobile || null, role: 'counsellor', permissions: [], passwordHash: await hashPassword(temporaryPassword), mustChangePassword: true, tempPasswordExpiresAt: temporaryPasswordExpiresAt, emailVerifiedAt: new Date() },
+    });
+  } catch (err) {
+    if (isUniqueViolation(err)) throw inUse();
+    throw err;
+  }
   const { token, id } = await issueToken(user.id, 'set_password');
   const setLink = `${frontend('/set-password')}?token=${encodeURIComponent(token)}`;
   await enqueueEmail({ to: input.email, template: 'counsellor_invite', params: { name: input.name, invitedBy: req.user!.name }, secretParams: { link: setLink }, dedupeKey: `counsellor-invite:${id}` });
   await audit(actorFrom(req), 'counsellor.created', { type: 'user', id: user.id }, req, { email: input.email });
-  return toPublicUser(user);
+  return { ...toPublicUser(user), temporaryPassword, temporaryPasswordExpiresAt };
 }
 
 async function counsellorOr404(id: string) {
   if (!isObjectId(id)) throw ApiError.notFound('Counsellor not found');
-  const u = await prisma.user.findFirst({ where: { id, role: 'counsellor' } });
+  const u = await prisma.user.findFirst({ where: { id, role: 'counsellor', status: { not: 'deleted' } } });
   if (!u) throw ApiError.notFound('Counsellor not found');
   return u;
 }
@@ -214,6 +231,21 @@ export async function setCounsellorActive(id: string, active: boolean, req: Requ
   const open = await prisma.enquiry.count({ where: { assignedToId: id, status: { notIn: FINISHED_STATUSES } } });
   await audit(actorFrom(req), active ? 'counsellor.activated' : 'counsellor.deactivated', { type: 'user', id }, req, { openEnquiries: open });
   return { ...toPublicUser(user), openEnquiries: open };
+}
+
+// Deleting removes the account for good: it cannot sign in or be activated again, its email address can be used
+// anew, and its open work goes back to "unassigned". The name stays on past enquiry history.
+export async function deleteCounsellor(id: string, req: Request) {
+  const before = await counsellorOr404(id);
+  const unassigned = await runAtomically(async (tx) => {
+    await tx.user.update({ where: { id }, data: { status: 'deleted', email: `deleted-${id}@deleted.invalid`, mobile: null, passwordHash: null, mustChangePassword: false, tempPasswordExpiresAt: null, failedLogins: 0, lockedUntil: null } });
+    await tx.session.deleteMany({ where: { userId: id } });
+    await tx.authToken.deleteMany({ where: { userId: id } });
+    await tx.callbackLead.updateMany({ where: { assignedToId: id, status: { not: 'closed' } }, data: { assignedToId: null } });
+    return (await tx.enquiry.updateMany({ where: { assignedToId: id, status: { notIn: FINISHED_STATUSES } }, data: { assignedToId: null } })).count;
+  });
+  await audit(actorFrom(req), 'counsellor.deleted', { type: 'user', id }, req, { email: before.email, unassignedEnquiries: unassigned });
+  return { deleted: true, unassignedEnquiries: unassigned };
 }
 
 // ---- Automatic assignment (site setting, off by default) ----

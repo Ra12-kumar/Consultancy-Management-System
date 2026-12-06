@@ -13,10 +13,11 @@ export type InviteCode = { id: string; hint: string; role: "admin" | "counsellor
 
 const STATUS_TONE = { active: "success", used: "neutral", expired: "neutral", revoked: "danger" } as const;
 
-// Single-use codes for counsellor and admin sign-up. The code is shown once, right after it is made.
+// Single-use codes for admin sign-up. The code is shown once, right after it is made. Counsellor accounts are
+// created on the Counsellors page; older counsellor codes can still appear in the list below.
 export default function InviteCodes({ renderPermissions }: { renderPermissions: (value: string[], onChange: (v: string[]) => void) => ReactNode }) {
   const codes = useApiData((signal) => apiGet<InviteCode[]>("/admin/invite-codes", { signal }), []);
-  const [form, setForm] = useState({ role: "counsellor" as InviteCode["role"], email: "", note: "", days: "7", permissions: ["students.read"] as string[] });
+  const [form, setForm] = useState({ role: "admin" as const, email: "", note: "", days: "7", permissions: ["students.read"] as string[] });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [fresh, setFresh] = useState<{ code: string; role: string } | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -30,7 +31,7 @@ export default function InviteCodes({ renderPermissions }: { renderPermissions: 
     try {
       const res = await apiPost<{ code: string; invite: InviteCode }>("/admin/invite-codes", {
         role: form.role,
-        ...(form.role === "admin" && { permissions: form.permissions }),
+        permissions: form.permissions,
         ...(form.email.trim() && { email: form.email.trim() }),
         note: form.note.trim(),
         days: Number(form.days),
@@ -56,14 +57,10 @@ export default function InviteCodes({ renderPermissions }: { renderPermissions: 
 
   return (
     <Card>
-      <h2 className="font-semibold">Invitation codes for counsellors and admins</h2>
-      <p className="mt-1 text-sm text-muted">Give a code to a new counsellor or admin. They choose the role on the sign-up page, enter the code and verify their email. Each code works once.</p>
+      <h2 className="font-semibold">Invitation codes for admins</h2>
+      <p className="mt-1 text-sm text-muted">Give a code to a new admin. They choose Admin on the sign-up page, enter the code and verify their email. Each code works once. Counsellor accounts are created on the Counsellors page.</p>
       <form onSubmit={create} className="mt-4 space-y-4" noValidate>
-        <div className="grid gap-4 sm:grid-cols-3">
-          <SelectField label="Role" value={form.role} onChange={(e) => setForm((f) => ({ ...f, role: e.target.value as InviteCode["role"] }))}>
-            <option value="counsellor">Counsellor</option>
-            <option value="admin">Admin</option>
-          </SelectField>
+        <div className="grid gap-4 sm:grid-cols-2">
           <TextField label="Only for this email (optional)" type="email" value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} error={errors.email} />
           <SelectField label="Valid for" value={form.days} onChange={(e) => setForm((f) => ({ ...f, days: e.target.value }))}>
             {["1", "3", "7", "14", "30"].map((d) => (
@@ -74,7 +71,7 @@ export default function InviteCodes({ renderPermissions }: { renderPermissions: 
           </SelectField>
         </div>
         <TextField label="Note (optional)" placeholder="e.g. For Priya, Pune office" maxLength={200} value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} />
-        {form.role === "admin" && renderPermissions(form.permissions, (permissions) => setForm((f) => ({ ...f, permissions })))}
+        {renderPermissions(form.permissions, (permissions) => setForm((f) => ({ ...f, permissions })))}
         <Button type="submit" variant="gold">
           Create code
         </Button>

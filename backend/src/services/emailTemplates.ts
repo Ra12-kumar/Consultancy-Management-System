@@ -339,7 +339,7 @@ export function renderStage7Email(template: TemplateName, p: Params): Rendered |
         subject: `Payment request ${p.reference}: ${p.amount}`,
         ...layout({
           heading: 'A payment request is waiting',
-          paragraphs: [`Hi ${p.name}, ${p.description || 'your consultancy service charge'} of ${p.amount} is due (reference ${p.reference}).`, 'This is Udaan’s own service charge. Official college fees are always paid to the college directly.'],
+          paragraphs: [`Hi ${p.name}, ${p.description || 'your consultancy service charge'} of ${p.amount} is due (reference ${p.reference}).`, 'This is UddanPath Consultancy’s own service charge. Official college fees are always paid to the college directly.'],
           action: { label: 'Review and pay', url: p.link! },
         }),
       };

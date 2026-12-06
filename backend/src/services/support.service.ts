@@ -181,7 +181,7 @@ export async function reviewTestimonial(id: string, decision: 'approved' | 'reje
 // Public: approved, consented testimonials only, as first name and city.
 export async function publicTestimonials() {
   const items = await prisma.feedback.findMany({ where: { publishConsent: true, testimonialStatus: 'approved' }, orderBy: [{ testimonialReviewedAt: { sort: 'desc', nulls: 'last' } }, { id: 'asc' }], take: 6 });
-  return items.map((f) => ({ id: f.id, rating: f.rating, quote: f.message.length > 300 ? `${f.message.slice(0, 297)}…` : f.message, name: f.testimonialDisplayName || 'An Udaan student' }));
+  return items.map((f) => ({ id: f.id, rating: f.rating, quote: f.message.length > 300 ? `${f.message.slice(0, 297)}…` : f.message, name: f.testimonialDisplayName || 'An UddanPath Consultancy student' }));
 }
 
 // ---- Personal data requests ----

@@ -30,7 +30,7 @@ const offering = {
 
 beforeEach(() => vi.clearAllMocks());
 
-describe("Udaan course browser", () => {
+describe("UddanPath Consultancy course browser", () => {
   it("shows the empty state, and searches and clears through the URL", async () => {
     vi.mocked(api).mockResolvedValue({ data: [], meta: { page: 1, limit: 20, total: 0, totalPages: 1 } } as never);
     render(<UdanCourses />);

@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import AdminLoading from "@/features/admin/workspace/AdminLoading";
 import AdminWorkspaceShell, { type WorkspaceGroup } from "@/features/admin/workspace/AdminWorkspaceShell";
 
-// Grouped as in the client design ("Udaan admin dashboard"); every admin page stays reachable. The previous
+// Grouped as in the client design ("UddanPath Consultancy admin dashboard"); every admin page stays reachable. The previous
 // frame (features/dashboard/SideNavShell) is still used by the counsellor area.
 const GROUPS: WorkspaceGroup[] = [
   {

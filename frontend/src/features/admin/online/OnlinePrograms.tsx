@@ -14,7 +14,7 @@ import { filterOnline, loadOnlineColleges, ONLINE_UNIVERSITIES, type OnlineColle
 // courses, campus photo when an admin added one) or, when not in the catalogue, the college finder entry.
 
 const LEVEL_LABEL: Record<ProgramLevel, string> = { ug: "UG", pg: "PG" };
-const SOURCE: Partial<Record<OnlineCollege["status"], string>> = { catalogue: "Udaan college catalogue", finder: "College finder (Wikidata)" };
+const SOURCE: Partial<Record<OnlineCollege["status"], string>> = { catalogue: "UddanPath Consultancy college catalogue", finder: "College finder (Wikidata)" };
 // "MBA / PGDM" → "MBA": the short name used on the course chips.
 const shortName = (name: string) => name.split(" / ")[0]!.trim();
 const imageSrc = (url: string | null) => ownImage(url) ?? safeHref(url, { httpsOnly: true });

@@ -12,7 +12,7 @@ export default function AdminLoading() {
       <aside aria-hidden="true" className="sticky top-0 hidden h-screen w-60 shrink-0 border-r border-line bg-surface lg:block">
         <div className="flex items-center gap-2.5 px-5 pt-5 pb-4">
           {/* eslint-disable-next-line @next/next/no-img-element -- local logo */}
-          <img src="/udan/udpath-logo.png" alt="UDPATH Education Consultancy" width={1536} height={1024} className="h-14 w-auto rounded-lg" />
+          <img src="/udan/udpath-logo.png" alt="UddanPath Consultancy" width={1536} height={1024} className="h-14 w-auto rounded-lg" />
         </div>
         <div className="space-y-2 px-3 pt-4">
           {Array.from({ length: 9 }, (_, i) => (

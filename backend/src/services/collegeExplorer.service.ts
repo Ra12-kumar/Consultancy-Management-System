@@ -12,7 +12,7 @@ import { verifiedWebsite, websiteHealthReady } from './websiteHealth.service.js'
 
 const SPARQL = 'https://query.wikidata.org/sparql'; // the only host this service calls
 // Wikimedia throttles requests whose User-Agent has no contact URL, so one is included.
-const HEADERS = { 'User-Agent': 'Udaan/1.0 (https://www.mediawiki.org/wiki/User-Agent_policy; college finder)', Accept: 'application/sparql-results+json' };
+const HEADERS = { 'User-Agent': 'UddanPathConsultancy/1.0 (https://www.mediawiki.org/wiki/User-Agent_policy; college finder)', Accept: 'application/sparql-results+json' };
 const REFRESH_MS = 7 * 24 * 60 * 60_000;
 const RETRY_MS = 60 * 60_000;
 

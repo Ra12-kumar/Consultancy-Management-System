@@ -24,9 +24,9 @@ const STUDENT_NAV = [
 
 function Logo() {
   return (
-    <Link href="/" className="flex items-center" aria-label="UDPATH Education Consultancy home">
+    <Link href="/" className="flex items-center" aria-label="UddanPath Consultancy home">
       {/* eslint-disable-next-line @next/next/no-img-element -- local logo */}
-      <img src="/udan/udpath-logo.png" alt="UDPATH Education Consultancy" width={1536} height={1024} className="h-12 w-auto rounded-lg" />
+      <img src="/udan/udpath-logo.png" alt="UddanPath Consultancy" width={1536} height={1024} className="h-12 w-auto rounded-lg" />
     </Link>
   );
 }

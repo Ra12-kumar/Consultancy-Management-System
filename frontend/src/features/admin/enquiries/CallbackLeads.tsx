@@ -9,7 +9,7 @@ import type { ApiError } from "@/types/api";
 import type { Counsellor } from "@/types/enquiry";
 import PhoneActions from "./PhoneActions";
 
-// Callback requests from the Udaan landing page ("Request a callback"), shown in the Enquiries section.
+// Callback requests from the UddanPath Consultancy landing page ("Request a callback"), shown in the Enquiries section.
 // Admins see every request and assign it; a counsellor sees the ones assigned to them. Both update the
 // status and keep a note. These people have no account yet, so they are not student enquiries.
 

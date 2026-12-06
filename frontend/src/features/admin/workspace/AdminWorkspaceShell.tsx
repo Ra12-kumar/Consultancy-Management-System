@@ -10,7 +10,7 @@ import { apiGet } from "@/services/api";
 import type { EnquiryStatus } from "@/types/enquiry";
 import { Icon, type IconName } from "./icons";
 
-// Admin workspace frame from the client design ("Udaan admin dashboard"): a light side panel with grouped
+// Admin workspace frame from the client design ("UddanPath Consultancy admin dashboard"): a light side panel with grouped
 // sections and live counts, and a top bar with the page trail, a jump-to search, new-enquiry bell and the
 // account menu. It only decides what is SHOWN; the backend checks the session, role and permission on
 // every request.
@@ -27,9 +27,9 @@ import { MfaCard } from "@/features/admin/stage7/AdminStage7";
 
 function Brand() {
   return (
-    <Link href={BASE} className="flex items-center gap-2.5 rounded-lg focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none" aria-label="Udaan admin dashboard">
+    <Link href={BASE} className="flex items-center gap-2.5 rounded-lg focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none" aria-label="UddanPath Consultancy admin dashboard">
       {/* eslint-disable-next-line @next/next/no-img-element -- local logo */}
-      <img src="/udan/udpath-logo.png" alt="UDPATH Education Consultancy" width={1536} height={1024} className="h-14 w-auto rounded-lg" />
+      <img src="/udan/udpath-logo.png" alt="UddanPath Consultancy" width={1536} height={1024} className="h-14 w-auto rounded-lg" />
     </Link>
   );
 }

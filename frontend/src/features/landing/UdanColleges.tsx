@@ -11,7 +11,7 @@ import type { ApiError } from "@/types/api";
 import { FINDER_KEYS, type FinderCollege, type FinderResult } from "@/features/catalog/CollegeFinder";
 import { UdanFooter, UdanHeader, hideSiteChrome, udanDisplay, udanFonts, udanGutter } from "./UdanChrome";
 
-// /colleges in the Udaan design ("Udaan · Colleges in Bengaluru"): the real-time college finder
+// /colleges in the UddanPath Consultancy design ("UddanPath Consultancy · Colleges in Bengaluru"): the real-time college finder
 // (GET /api/colleges/explore) with a search card, study-area filter, result cards, a side-by-side
 // comparison of up to three colleges and numbered pages.
 
@@ -174,7 +174,7 @@ function GuidanceCard({ className = "" }: { className?: string }) {
         A little guidance.
         <br />A clearer shortlist.
       </p>
-      <p className="mt-2 text-xs leading-relaxed text-[#c8d2da]">Talk through your interests, eligibility and budget with a Udaan counsellor.</p>
+      <p className="mt-2 text-xs leading-relaxed text-[#c8d2da]">Talk through your interests, eligibility and budget with a UddanPath Consultancy counsellor.</p>
       <Link href="/#guidance" className="mt-4 inline-flex h-10 items-center gap-2 rounded-md bg-[#edbf54] px-4 text-xs font-semibold text-[#142b41] hover:bg-[#e5b23d]">
         Talk to a counsellor
         <img src="/udan/arrow-gold-btn.svg" alt="" width={14} height={14} />

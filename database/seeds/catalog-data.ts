@@ -226,9 +226,9 @@ async function seedSampleScholarships(loc: Map<string, string>, courses: Map<str
       documentsRequired: ['Family income certificate', 'Class 12 marksheet'],
     },
     {
-      slug: 'sample-edupath-service-charge-waiver', name: 'Sample Udaan Service Charge Waiver', providerType: 'consultancy', providerName: 'Udaan (sample)', collegeId: null,
+      slug: 'sample-edupath-service-charge-waiver', name: 'Sample UddanPath Consultancy Service Charge Waiver', providerType: 'consultancy', providerName: 'UddanPath Consultancy (sample)', collegeId: null,
       description: 'A fictional consultancy offer used to demonstrate the system: half of the consultancy service charge waived.',
-      benefit: { type: 'service_charge_percent', value: 50, maxMinor: null, description: '50% off the Udaan service charge (sample)' },
+      benefit: { type: 'service_charge_percent', value: 50, maxMinor: null, description: '50% off the UddanPath Consultancy service charge (sample)' },
       eligibility: { courses: [], minPercentage: 75, maxFamilyIncomeMinor: null, states: [], categories: [], genders: [], notes: '' },
       documentsRequired: [],
     },

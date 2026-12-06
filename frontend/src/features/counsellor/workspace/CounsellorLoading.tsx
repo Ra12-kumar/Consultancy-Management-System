@@ -12,7 +12,7 @@ export default function CounsellorLoading() {
       <style>{counsellorChrome}</style>
       <aside aria-hidden="true" className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col bg-[radial-gradient(120%_60%_at_0%_0%,#4c2fb8_0%,transparent_60%),linear-gradient(180deg,#2a1872_0%,#1d1157_55%,#150c40_100%)] lg:flex">
         <div className="flex items-center gap-3 px-5 pt-6 pb-5 text-white">
-          <img src="/udan/udpath-logo.png" alt="UDPATH Education Consultancy" width={1536} height={1024} className="h-14 w-auto rounded-lg" />
+          <img src="/udan/udpath-logo.png" alt="UddanPath Consultancy" width={1536} height={1024} className="h-14 w-auto rounded-lg" />
         </div>
         <div className="mx-4 h-[68px] animate-pulse rounded-2xl bg-white/[0.07]" />
         <div className="space-y-2 px-3 pt-8">

@@ -14,7 +14,7 @@ export default function SiteFooter() {
       <div className="mx-auto grid max-w-7xl gap-8 px-4 py-12 sm:grid-cols-2 sm:px-6 lg:grid-cols-4">
         <div>
           {/* eslint-disable-next-line @next/next/no-img-element -- local logo */}
-          <img src="/udan/udpath-logo.png" alt="UDPATH Education Consultancy" width={1536} height={1024} className="h-16 w-auto rounded-lg" />
+          <img src="/udan/udpath-logo.png" alt="UddanPath Consultancy" width={1536} height={1024} className="h-16 w-auto rounded-lg" />
           <p className="mt-2 text-sm text-white/70">Guidance for higher-education admissions across India: colleges, courses, fees and scholarships.</p>
           <SocialLinks tone="dark" />
         </div>

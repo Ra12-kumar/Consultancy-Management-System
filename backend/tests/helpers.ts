@@ -109,6 +109,16 @@ export async function createAdmin(email = `admin-${Date.now()}@example.com`, per
   return { c, email, id: user.id };
 }
 
+// A counsellor created by an admin who has already replaced the temporary password, signed in.
+export async function createCounsellor(admin: Awaited<ReturnType<typeof createAdmin>>, email = `counsellor${(n += 1)}-${Date.now()}@example.com`) {
+  const made = await admin.c.post('/api/admin/team/counsellors', { name: 'Meera Nair', email });
+  expect(made.status, JSON.stringify(made.body)).toBe(201);
+  const c = client();
+  expect((await c.post('/api/auth/login', { email, password: made.body.data.temporaryPassword })).status).toBe(200);
+  expect((await c.post('/api/auth/change-password', { currentPassword: made.body.data.temporaryPassword, newPassword: PASSWORD })).status).toBe(200);
+  return { c, email, id: made.body.data.id as string };
+}
+
 // A further admin with only the given permissions (created directly; the invitation flow is tested elsewhere).
 export async function createLimitedAdmin(permissions: string[]) {
   const { hashPassword } = await import('../src/utils/password.js');

@@ -30,10 +30,10 @@ export type Permission = (typeof PERMISSIONS)[number];
 export type UserRecord = User;
 
 // Columns that are never sent anywhere: select only what is needed instead of these.
-export const PUBLIC_USER_SELECT = { id: true, name: true, email: true, mobile: true, role: true, permissions: true, emailVerifiedAt: true, status: true, createdAt: true, lastLoginAt: true, photoFileId: true, mfaEnabled: true } as const;
+export const PUBLIC_USER_SELECT = { id: true, name: true, email: true, mobile: true, role: true, permissions: true, emailVerifiedAt: true, status: true, createdAt: true, lastLoginAt: true, photoFileId: true, mfaEnabled: true, mustChangePassword: true } as const;
 
 // What the API ever returns about a user.
-export function toPublicUser(u: { id: string; name: string; email: string; mobile?: string | null; role: string; permissions?: string[]; emailVerifiedAt?: Date | null; status: string; createdAt?: Date | null; lastLoginAt?: Date | null; photoFileId?: string | null; mfaEnabled?: boolean | null }) {
+export function toPublicUser(u: { id: string; name: string; email: string; mobile?: string | null; role: string; permissions?: string[]; emailVerifiedAt?: Date | null; status: string; createdAt?: Date | null; lastLoginAt?: Date | null; photoFileId?: string | null; mfaEnabled?: boolean | null; mustChangePassword?: boolean | null }) {
   return {
     id: u.id,
     name: u.name,
@@ -48,6 +48,7 @@ export function toPublicUser(u: { id: string; name: string; email: string; mobil
     // Served only to the owner and permitted admins (see files.service).
     mfaEnabled: u.role === 'admin' ? Boolean(u.mfaEnabled) : false,
     ...(env.ADMIN_MFA_REQUIRED && u.role === 'admin' && !u.mfaEnabled && { mfaSetupRequired: true }),
+    ...(u.mustChangePassword && { mustChangePassword: true }),
     photoUrl: u.photoFileId ? `/api/files/${u.photoFileId}` : null,
   };
 }

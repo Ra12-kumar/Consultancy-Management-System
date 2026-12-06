@@ -26,7 +26,7 @@ const PARKED_TEXT = /(this domain (name )?(is|may be) for sale|buy this domain|d
 // Sites that answer automated visitors with "forbidden" or "too many requests" still exist.
 const REACHABLE_STATUSES = new Set([401, 403, 406, 429]);
 const HEADERS = {
-  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 UdaanLinkCheck/1.0',
+  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 UddanPathLinkCheck/1.0',
   Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
 };
 

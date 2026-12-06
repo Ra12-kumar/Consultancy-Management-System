@@ -9,7 +9,7 @@ data:
   BACKEND_PORT: "5100"
   # Keeps memory well inside the 512Mi limit (without it a soak test reached about 520 MB; with it about 315 MB).
   NODE_OPTIONS: --max-old-space-size=320
-  APP_NAME: Udaan
+  APP_NAME: UddanPath Consultancy
   # Overridden per environment (overlays).
   FRONTEND_URL: https://udaan.example.com
   CORS_ORIGINS: https://udaan.example.com

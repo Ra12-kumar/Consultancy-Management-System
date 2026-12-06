@@ -5,7 +5,7 @@ import UdanCourses from "@/features/landing/UdanCourses";
 
 export const metadata: Metadata = { title: "Browse courses", description: "Courses at verified colleges with fees, eligibility, mode and deadlines." };
 
-// The Udaan course browser (previous design: features/catalog/CoursesCatalog). Filters live in the URL
+// The UddanPath Consultancy course browser (previous design: features/catalog/CoursesCatalog). Filters live in the URL
 // (useSearchParams), so the page renders inside Suspense.
 export default function CoursesPage() {
   return (

@@ -3,8 +3,8 @@ import { Inter, Libre_Baskerville } from "next/font/google";
 import Link from "next/link";
 import FooterContact from "@/features/content/FooterContact";
 
-// Header and compact footer for Udaan pages other than the landing page (client Figma design
-// "Udaan · Colleges in Bengaluru"). Section links point back to the landing page at "/".
+// Header and compact footer for UddanPath Consultancy pages other than the landing page (client Figma design
+// "UddanPath Consultancy · Colleges in Bengaluru"). Section links point back to the landing page at "/".
 
 const sans = Inter({ subsets: ["latin"], variable: "--font-udan-sans" });
 const serif = Libre_Baskerville({ subsets: ["latin"], weight: "400", variable: "--font-udan-serif" });
@@ -14,11 +14,11 @@ export const udanDisplay = "font-[family-name:var(--font-udan-serif)] tracking-[
 // The pages bring their own header and footer, so the site-wide ones are hidden while one is open.
 export const hideSiteChrome = `body:has(#udan) > header, body:has(#udan) > footer, body:has(#udan) > [aria-label="Announcements"] { display: none; }`;
 
-export function UdanBrand({ light = false, size = "lg" }: { light?: boolean; size?: "lg" | "sm" }) {
+export function UdanBrand({ size = "lg" }: { size?: "lg" | "sm" }) {
   const lg = size === "lg";
   return (
     <span className="flex items-center">
-      <img src="/udan/udpath-logo.png" alt="UDPATH Education Consultancy" width={1536} height={1024} className={`w-auto rounded-lg ${lg ? "h-16" : "h-12"}`} />
+      <img src="/udan/udpath-logo.png" alt="UddanPath Consultancy" width={1536} height={1024} className={`w-auto rounded-lg ${lg ? "h-16" : "h-12"}`} />
     </span>
   );
 }
@@ -46,7 +46,7 @@ export function UdanHeader({ active }: { active?: string }) {
         </nav>
       </div>
       <header className={`flex min-h-[88px] flex-wrap items-center justify-between gap-4 border-b border-[#dfe3e5] bg-white py-3 ${udanGutter}`}>
-        <Link href="/" aria-label="Udaan home">
+        <Link href="/" aria-label="UddanPath Consultancy home">
           <UdanBrand />
         </Link>
         <nav aria-label="Main" className="order-3 flex w-full gap-6 overflow-x-auto text-sm font-medium lg:order-none lg:w-auto lg:gap-[30px]">
@@ -78,7 +78,7 @@ export function UdanHeader({ active }: { active?: string }) {
 const FOOTER_LINKS = [
   ["My enquiries", "/student/enquiries"],
   ["Student resources", "/#resources"],
-  ["Partner with Udaan ↗", "/#institutions"],
+  ["Partner with UddanPath Consultancy ↗", "/#institutions"],
 ] as const;
 
 export function UdanFooter() {
@@ -86,8 +86,8 @@ export function UdanFooter() {
     <footer className={`bg-[#10283f] py-10 text-[#c8d2da] ${udanGutter}`}>
       <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-8">
-          <Link href="/" aria-label="Udaan home">
-            <UdanBrand light size="sm" />
+          <Link href="/" aria-label="UddanPath Consultancy home">
+            <UdanBrand size="sm" />
           </Link>
           <p className="text-xs">Your ambition. A path that’s yours.</p>
         </div>
@@ -103,8 +103,8 @@ export function UdanFooter() {
       <FooterContact className="mt-8 border-t border-[#375066] pt-6" />
       <div className="mt-8 flex flex-col gap-3 border-t border-[#375066] pt-5 text-[11px] sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-2">
-          <p>© 2026 Udaan. All rights reserved.</p>
-          <p className="max-w-2xl text-[10px] leading-[1.7]">Udaan provides guidance, not guaranteed admission. Eligibility and admission decisions rest with institutions and official authorities.</p>
+          <p>© 2026 UddanPath Consultancy. All rights reserved.</p>
+          <p className="max-w-2xl text-[10px] leading-[1.7]">UddanPath Consultancy provides guidance, not guaranteed admission. Eligibility and admission decisions rest with institutions and official authorities.</p>
         </div>
         <nav aria-label="Policies" className="flex gap-6">
           <Link href="/privacy" className="hover:text-white hover:underline">

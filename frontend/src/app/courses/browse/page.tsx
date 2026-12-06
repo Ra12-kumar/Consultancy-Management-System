@@ -8,7 +8,7 @@ export const metadata: Metadata = {
   description: "Courses at verified colleges with fees, eligibility, mode and deadlines.",
 };
 
-// The Udaan course browser, as on /courses (previous design: features/catalog/CourseBrowser). Filters live in
+// The UddanPath Consultancy course browser, as on /courses (previous design: features/catalog/CourseBrowser). Filters live in
 // the URL (useSearchParams), so the page renders inside Suspense.
 export default function BrowseCoursesPage() {
   return (

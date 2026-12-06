@@ -1,4 +1,4 @@
-// k6 load test for the Udaan API. Choose one scenario per run:
+// k6 load test for the UddanPath Consultancy API. Choose one scenario per run:
 //   SCENARIO=browse | login | register | enquiry | dashboard   VUS=50   DURATION=30s
 //   BASES=http://nginx  (or several API addresses, comma-separated: virtual users are spread across them)
 //   PASSWORD=<LOADTEST_PASSWORD used by seed-loadtest.ts>

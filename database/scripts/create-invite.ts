@@ -1,5 +1,5 @@
-// Creates a single-use staff invitation code (run by someone with server access, e.g. for testing):
-//   npm run invite:create -- --role counsellor
+// Creates a single-use admin invitation code (run by someone with server access, e.g. for testing):
+//   npm run invite:create -- --role admin
 //   npm run invite:create -- --role admin --email person@example.com --days 3
 // - The code is printed ONCE; only a keyed hash is stored. It works for one sign-up within the expiry.
 // - Admin codes carry every permission (like the first-admin bootstrap); admins can also create codes with
@@ -20,7 +20,7 @@ async function main() {
   const email = emailArg ? emailSchema.safeParse(emailArg) : null;
   const days = Number(arg('days') ?? 7);
   if (!role || !INVITE_ROLES.includes(role) || (email && !email.success) || !Number.isInteger(days) || days < 1 || days > 30) {
-    console.error('Usage: npm run invite:create -- --role counsellor|admin [--email person@example.com] [--days 1-30]');
+    console.error('Usage: npm run invite:create -- --role admin [--email person@example.com] [--days 1-30]');
     process.exitCode = 1;
     return;
   }
@@ -28,7 +28,7 @@ async function main() {
   const { code, invite } = await createInviteFromCli({ role, email: email?.success ? email.data : null, days });
   console.error(`Invitation code for a new ${role}${invite.email ? ` (${invite.email} only)` : ''}, single use, valid until ${invite.expiresAt.toISOString()}:`);
   console.error(code);
-  console.error('Keep it private. Sign up at /register, choose the role and enter this code.');
+  console.error('Keep it private. Sign up at /register, choose Admin and enter this code.');
 }
 
 main()

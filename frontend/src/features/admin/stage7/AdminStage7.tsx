@@ -472,7 +472,7 @@ export function AdminPayments() {
   const [error, setError] = useState("");
   return (
     <div className="space-y-4">
-      <PageTitle title="Payments" subtitle="Online payments of the Udaan service charge (Razorpay). Official college fees are never collected here. Create a payment request from an enquiry." />
+      <PageTitle title="Payments" subtitle="Online payments of the UddanPath Consultancy service charge (Razorpay). Official college fees are never collected here. Create a payment request from an enquiry." />
       {status.data && !status.data.enabled && (
         <Alert tone="warning" title="Online payment is switched off">
           Add this project’s Razorpay keys (RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET and RAZORPAY_WEBHOOK_SECRET) to the settings file and restart the API. Until then students can see requests but cannot pay online.
@@ -540,7 +540,7 @@ export function RequestPaymentPanel({ enquiryId, suggestedMinor, onDone }: { enq
   return (
     <Card>
       <h2 className="font-semibold">Payment request</h2>
-      <p className="mt-1 text-xs text-muted">For Udaan’s own service charge only. Official college fees are paid to the college.</p>
+      <p className="mt-1 text-xs text-muted">For UddanPath Consultancy’s own service charge only. Official college fees are paid to the college.</p>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <TextField label="Amount (₹)" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
         <TextField label="Description" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={200} />

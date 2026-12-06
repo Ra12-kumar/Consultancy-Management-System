@@ -346,7 +346,7 @@ export function FeeBreakdown({ breakdown, caption }: { breakdown: Breakdown; cap
           {total("Official college fees (whole course)", breakdown.officialTotalMinor)}
           {breakdown.discountMinor > 0 && total("Discount on tuition", -breakdown.discountMinor, false, breakdown.discountNote || undefined)}
           {section("Consultancy service charge (separate from college fees)")}
-          {total("Udaan service charge", breakdown.consultancyServiceChargeMinor)}
+          {total("UddanPath Consultancy service charge", breakdown.consultancyServiceChargeMinor)}
           {total("Estimated total (official fees after discount + service charge)", breakdown.estimatedTotalMinor, true)}
           {optional.length > 0 && section("Optional – only if you choose them")}
           {optional.map(row)}

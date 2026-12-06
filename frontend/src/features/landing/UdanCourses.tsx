@@ -16,7 +16,7 @@ import { pageList } from "./UdanColleges";
 import { UdanFooter, UdanHeader, hideSiteChrome, udanDisplay, udanFonts, udanGutter } from "./UdanChrome";
 import { STATES } from "./UdanSearch";
 
-// /courses in the Udaan design ("Udaan · Browse courses"): every active course at published colleges
+// /courses in the UddanPath Consultancy design ("UddanPath Consultancy · Browse courses"): every active course at published colleges
 // (GET /api/courses/offerings) with the degree, mode, place, fee and qualification filters.
 
 const FEE_STEPS = [

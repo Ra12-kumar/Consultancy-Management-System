@@ -1,9 +1,8 @@
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { prisma } from '../src/config/database.js';
-import { createInviteFromCli } from '../src/services/inviteCode.service.js';
 import { makeCollege, seedPlaces } from './catalogFixtures.js';
-import { ORIGIN, app, client, codeFromEmail, createAdmin, registerStudent, useTestDb } from './helpers.js';
+import { ORIGIN, app, client, createAdmin, createCounsellor, registerStudent, useTestDb } from './helpers.js';
 
 useTestDb();
 
@@ -102,11 +101,7 @@ describe('college management (phase 2)', () => {
   it('students and counsellors can never add, edit, upload to or delete colleges', async () => {
     const w = await world();
     const { c: student } = await registerStudent();
-    const code = await createInviteFromCli({ role: 'counsellor' });
-    await client().post('/api/auth/register', { name: 'Meera Nair', email: 'meera@example.com', mobile: '9876512345', password: 'Str0ng-pass-2026', accountType: 'counsellor', inviteCode: code.code });
-    const counsellor = client();
-    await counsellor.post('/api/auth/verify-otp', { email: 'meera@example.com', code: await codeFromEmail('meera@example.com') });
-    expect((await counsellor.post('/api/auth/login', { email: 'meera@example.com', password: 'Str0ng-pass-2026' })).status).toBe(200);
+    const { c: counsellor } = await createCounsellor(w.admin);
     for (const c of [student, counsellor]) {
       expect((await c.post('/api/admin/colleges', { name: 'Hack', slug: 'hack', type: 'private' })).status).toBe(403);
       expect((await c.patch(`/api/admin/colleges/${w.id}`, { name: 'Hacked' })).status).toBe(403);
