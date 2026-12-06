@@ -9,8 +9,12 @@ import { passwordProblem } from "@/lib/validation";
 import { apiPost, fieldErrors } from "@/services/api";
 import type { ApiError } from "@/types/api";
 
+// Next keeps the previous page mounted but hidden, so the rule only applies while this screen is visible.
+const visible = `[data-first-password]:not([style*="display: none"])`;
+const pageStyle = `body:has(${visible}) > header, body:has(${visible}) > footer { display: none; }`;
+
 // First sign-in with the temporary password an admin handed over: the counsellor chooses their own password
-// before the workspace opens. The server enforces this; the screen only explains it.
+// before the workspace opens. The site header and footer are hidden meanwhile. The server enforces this; the screen only explains it.
 export default function FirstPassword() {
   const { user, refresh, signOut } = useAuth();
   const [form, setForm] = useState({ currentPassword: "", newPassword: "", confirm: "" });
@@ -42,7 +46,8 @@ export default function FirstPassword() {
   }
 
   return (
-    <main id="main" className="mx-auto w-full max-w-md flex-1 px-4 py-12">
+    <main id="main" data-first-password="" className="mx-auto w-full max-w-md flex-1 px-4 py-12">
+      <style>{pageStyle}</style>
       <Card>
         <h1 className="text-lg font-semibold">Choose your own password</h1>
         <p className="mt-1 text-sm text-muted">You signed in with a temporary password. Replace it to open your dashboard.</p>

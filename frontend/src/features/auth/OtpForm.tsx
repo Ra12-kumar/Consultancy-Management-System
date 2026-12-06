@@ -15,6 +15,11 @@ import type { ApiError, User } from "@/types/api";
 export const RESEND_SECONDS = 60;
 export const NO_EMAIL = "We cannot email verification codes right now because email delivery is not set up. Please contact us to activate your account.";
 
+// The code step is shown without the site header and footer. Next keeps the previous page mounted but hidden, so
+// the rule only applies while this form is visible.
+const visible = `[data-code-step]:not([style*="display: none"])`;
+const codeStepChrome = `body:has(${visible}) > header, body:has(${visible}) > footer { display: none; }`;
+
 export function codeProblem(code: string) {
   return /^\d{6}$/.test(code.trim()) ? null : "Enter the 6-digit code from the email";
 }
@@ -77,7 +82,8 @@ export default function OtpForm() {
   }
 
   return (
-    <form onSubmit={verify} className="space-y-4" noValidate>
+    <form onSubmit={verify} className="space-y-4" noValidate data-code-step="">
+      <style>{codeStepChrome}</style>
       {noEmail ? <Alert tone="warning">{NO_EMAIL}</Alert> : notice && <Alert tone="success">{notice}</Alert>}
       <TextField label="Email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
       <TextField
