@@ -1,0 +1,18 @@
+{
+  "applicationName": "Udaan Education Consultancy Management System",
+  "version": "[Version number]",
+  "deliveryDate": "[Delivery date]",
+  "clientName": "[Client organisation name]",
+  "clientContact": "[Client contact person]",
+  "clientEmail": "[Client email]",
+  "clientPhone": "[Client phone]",
+  "clientAddress": "[Client address]",
+  "websiteAddress": "[https://your-website-address]",
+  "preparedBy": "[Your name / company]",
+  "supportProvider": "[Support provider name]",
+  "supportEmail": "[Support email]",
+  "supportPhone": "[Support phone]",
+  "supportHours": "[Days and hours]",
+  "supportResponse": "[For example: within 1 working day]",
+  "supportPeriod": "[Start date – end date]"
+}
