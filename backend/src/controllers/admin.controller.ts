@@ -3,6 +3,7 @@ import type { Permission } from '../models/User.js';
 import * as admin from '../services/admin.service.js';
 import { memo } from '../services/cache.service.js';
 import * as invites from '../services/inviteCode.service.js';
+import { ApiError } from '../utils/ApiError.js';
 import { sendSuccess } from '../utils/response.js';
 
 type Page = { page: number; limit: number };
@@ -20,15 +21,15 @@ export async function students(req: Request, res: Response) {
 export async function admins(_req: Request, res: Response) {
   sendSuccess(res, await admin.listAdmins());
 }
-export async function inviteAdmin(req: Request, res: Response) {
-  sendSuccess(res, await admin.inviteAdminByAdmin(req.valid.body as { name: string; email: string; permissions: Permission[] }, req), { status: 201 });
+export async function inviteAdmin(_req: Request, _res: Response) {
+  throw new ApiError(403, 'ADMIN_CREATION_DISABLED', 'This application has a single administrator. New admin accounts cannot be created.');
 }
 // Invitation codes for staff sign-up (Counsellor or Admin). The plain code is returned only once, here.
 export async function inviteCodes(_req: Request, res: Response) {
   sendSuccess(res, await invites.listInviteCodes());
 }
-export async function createInviteCode(req: Request, res: Response) {
-  sendSuccess(res, await invites.createInviteByAdmin(req.valid.body as Parameters<typeof invites.createInviteByAdmin>[0], req), { status: 201 });
+export async function createInviteCode(_req: Request, _res: Response) {
+  throw new ApiError(403, 'INVITE_CODES_DISABLED', 'Invitation codes are turned off. This application has a single administrator.');
 }
 export async function revokeInviteCode(req: Request, res: Response) {
   sendSuccess(res, await invites.revokeInviteCode((req.valid.params as { id: string }).id, req));

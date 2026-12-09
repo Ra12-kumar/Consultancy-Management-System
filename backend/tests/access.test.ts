@@ -2,7 +2,7 @@ import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { prisma } from '../src/config/database.js';
 import { bootstrapFirstAdmin } from '../src/services/admin.service.js';
-import { app, createAdmin, registerStudent, tokenFromEmail, useTestDb, client, PASSWORD } from './helpers.js';
+import { app, createAdmin, createLimitedAdmin, registerStudent, useTestDb } from './helpers.js';
 
 useTestDb();
 
@@ -79,18 +79,15 @@ describe('administrators', () => {
 
   it('least privilege: missing permissions are refused; admins cannot change their own permissions or grant ones they lack', async () => {
     const boss = await createAdmin();
-    // Boss invites a limited admin (email-only viewer).
-    const invited = await boss.c.post('/api/admin/admins', { name: 'Ravi Viewer', email: 'viewer@example.com', permissions: ['email.view'] });
-    expect(invited.status, JSON.stringify(invited.body)).toBe(201);
-    const viewer = client();
-    expect((await viewer.post('/api/auth/set-password', { token: await tokenFromEmail('viewer@example.com', '/set-password'), password: PASSWORD })).status).toBe(200);
-    await viewer.post('/api/auth/login', { email: 'viewer@example.com', password: PASSWORD });
+    // A limited admin (email-only viewer); new admins cannot be created through the app any more.
+    const limited = await createLimitedAdmin(['email.view']);
+    const viewer = limited.c;
+    const viewerId = (await prisma.user.findUniqueOrThrow({ where: { email: limited.email } })).id;
     expect((await viewer.get('/api/admin/email/deliveries')).status).toBe(200);
     expect((await viewer.get('/api/admin/students')).status).toBe(403);
     expect((await viewer.post('/api/admin/admins', { name: 'Another One', email: 'x2@example.com', permissions: [] })).status).toBe(403);
 
     expect((await boss.c.patch(`/api/admin/admins/${boss.id}/permissions`, { permissions: [] })).body.error.code).toBe('OWN_PERMISSIONS');
-    const viewerId = invited.body.data.id;
     expect((await boss.c.patch(`/api/admin/admins/${viewerId}/permissions`, { permissions: ['email.view', 'students.read'] })).status).toBe(200);
     // The changed admin's sessions end so new rights apply at once.
     expect((await viewer.get('/api/auth/me')).status).toBe(401);

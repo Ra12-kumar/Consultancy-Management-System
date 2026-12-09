@@ -12,12 +12,8 @@ import type { ApiError } from "@/types/api";
 type AccountType = "student" | "admin";
 type Form = { name: string; email: string; mobile: string; password: string; confirm: string; qualification: string; preferredCourse: string; preferredLocation: string; accountType: AccountType; inviteCode: string };
 
-// Students register freely; admins need an invitation code from an administrator. Counsellors cannot sign
-// themselves up: only an admin creates their accounts.
-export const ACCOUNT_TYPES: Array<[AccountType, string, string]> = [
-  ["student", "Student", "Find colleges and get admission help"],
-  ["admin", "Admin", "Needs an invitation code"],
-];
+// Only students sign themselves up. Admins and counsellors sign in only (an admin creates their accounts).
+export const ACCOUNT_TYPES: Array<[AccountType, string, string]> = [["student", "Student", "Find colleges and get admission help"]];
 
 export const QUALIFICATION_OPTIONS = [
   ["class_10", "Class 10"],
@@ -78,6 +74,7 @@ export default function RegisterForm() {
 
   return (
     <form onSubmit={submit} className="space-y-4" noValidate>
+      {ACCOUNT_TYPES.length > 1 && (
       <fieldset>
         <legend className="text-sm font-semibold">I am a</legend>
         <div className="mt-2 grid gap-2 sm:grid-cols-2">
@@ -92,6 +89,7 @@ export default function RegisterForm() {
           ))}
         </div>
       </fieldset>
+      )}
       {staff && (
         <TextField
           label="Invitation code"

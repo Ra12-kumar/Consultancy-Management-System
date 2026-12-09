@@ -13,7 +13,6 @@ import { recordFailedAttempt } from './lockout.service.js';
 import { createSession, endAllSessions } from './session.service.js';
 import { consumeOtp, issueOtp } from './otp.service.js';
 import { cancelTokens, consumeToken, issueToken, peekToken } from './token.service.js';
-import { checkInviteCode, redeemInviteCode } from './inviteCode.service.js';
 
 const link = (path: string, token?: string) => `${env.FRONTEND_URL.replace(/\/+$/, '')}${path}${token ? `?token=${encodeURIComponent(token)}` : ''}`;
 const ANONYMOUS = { user: null, role: 'anonymous', label: 'Anonymous' };
@@ -44,7 +43,7 @@ const emailTaken = () => new ApiError(409, 'EMAIL_EXISTS', 'This email is alread
 export async function register(input: Registration, req: Request) {
   await assertEmailDomainAcceptsMail(input.email);
   if (input.accountType === 'counsellor') throw new ApiError(403, 'COUNSELLOR_SIGNUP_DISABLED', 'Counsellor accounts are created by an administrator. Please ask your administrator for an account.');
-  if (input.accountType === 'admin') return registerAdmin(input, req);
+  if (input.accountType === 'admin') throw new ApiError(403, 'ADMIN_SIGNUP_DISABLED', 'Admin accounts cannot be created through sign-up. Administrators sign in only.');
   if (await prisma.user.findUnique({ where: { email: input.email }, select: { id: true } })) throw emailTaken();
   const passwordHash = await hashPassword(input.password);
   let user;
@@ -68,30 +67,6 @@ export async function register(input: Registration, req: Request) {
     await enqueueEmail({ to, template: 'admin_new_student', params: { name: user.name }, secretParams: { link: link('/admin/students') }, dedupeKey: `admin-new-student:${user.id}:${to}` });
   }
   await audit({ user: user.id, role: 'student', label: user.email }, 'auth.register', { type: 'user', id: user.id }, req);
-}
-
-// Admin sign-up: only with a valid single-use invitation code. The role and permissions
-// come from the code, never from the request; the email must still be verified with the emailed code.
-async function registerAdmin(input: Registration, req: Request) {
-  if (!input.inviteCode) throw new ApiError(403, 'INVITE_REQUIRED', 'An invitation code from an administrator is needed to register as an admin.');
-  const invite = await checkInviteCode(input.inviteCode, 'admin', input.email);
-  // The code is not used up when the email is taken.
-  if (await prisma.user.findUnique({ where: { email: input.email }, select: { id: true } })) throw emailTaken();
-  const passwordHash = await hashPassword(input.password);
-  let user;
-  try {
-    // The account and the used invitation code are saved together, or neither is.
-    user = await runAtomically(async (tx) => {
-      const created = await tx.user.create({ data: { name: input.name, email: input.email, mobile: input.mobile, passwordHash, role: 'admin', permissions: invite.permissions, ...consent(input) } });
-      await redeemInviteCode(tx, invite.id, created.id);
-      return created;
-    });
-  } catch (err) {
-    if (isUniqueViolation(err)) throw emailTaken();
-    throw err;
-  }
-  await sendVerification(user, 'welcome_verify');
-  await audit({ user: user.id, role: user.role, label: user.email }, 'auth.register_staff', { type: 'user', id: user.id }, req, { invite: invite.id, role: user.role });
 }
 
 export async function login({ email, password }: { email: string; password: string }, req: Request, res: Response) {

@@ -82,6 +82,7 @@ export default function RegisterCard() {
         <p className="mt-1 text-sm text-muted">Save your academic profile, compare colleges and track your admission enquiries.</p>
 
         <form onSubmit={submit} className="mt-5 space-y-4" noValidate>
+          {ACCOUNT_TYPES.length > 1 && (
           <fieldset>
             <legend className="text-sm font-semibold">I am a</legend>
             <div className="mt-2 grid grid-cols-2 gap-2">
@@ -96,6 +97,7 @@ export default function RegisterCard() {
               ))}
             </div>
           </fieldset>
+          )}
           {staff && <TextField label="Invitation code" autoComplete="off" placeholder="XXXX-XXXX-XXXX-XXXX" required maxLength={40} value={form.inviteCode} onChange={set("inviteCode")} error={errors.inviteCode} />}
           <TextField label="Full name" autoComplete="name" required value={form.name} onChange={set("name")} error={errors.name} />
           <TextField label="Email" type="email" autoComplete="email" required value={form.email} onChange={set("email")} error={errors.email} />
