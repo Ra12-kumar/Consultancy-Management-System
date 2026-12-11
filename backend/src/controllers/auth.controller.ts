@@ -1,6 +1,9 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import type { Request, Response } from 'express';
+import { env } from '../config/env.js';
 import { mailStatus } from '../config/mail.js';
-import { UserModel, toPublicUser } from '../models/User.js';
+import { prisma } from '../config/database.js';
+import { toPublicUser } from '../models/User.js';
 import * as auth from '../services/auth.service.js';
 import { endAllSessions, endSession } from '../services/session.service.js';
 import { sendSuccess } from '../utils/response.js';
@@ -12,7 +15,7 @@ const body = <T>(req: Request) => (req as Body<T>).valid.body;
 const emailAvailable = () => mailStatus() === 'smtp';
 const NO_EMAIL = 'We could not email your code because email delivery is not set up yet. Please contact us to activate your account.';
 
-// Same answer whether the email is new or already registered (no account enumeration).
+// A new email gets a verification code; an already-registered email is refused (409 EMAIL_EXISTS) and nothing is emailed.
 export async function register(req: Request, res: Response) {
   await auth.register(body(req), req);
   sendSuccess(res, { message: emailAvailable() ? 'We have sent a 6-digit code to your email. Enter it to activate your account.' : NO_EMAIL, emailDelivery: emailAvailable() }, { status: 201 });
@@ -34,7 +37,7 @@ export async function logoutAll(req: Request, res: Response) {
 }
 
 export async function me(req: Request, res: Response) {
-  const user = await UserModel.findById(req.user!.id).lean();
+  const user = await prisma.user.findUnique({ where: { id: req.user!.id } });
   sendSuccess(res, { user: user ? toPublicUser(user) : null });
 }
 
@@ -57,7 +60,8 @@ export function emailDelivery(_req: Request, res: Response) {
 }
 
 export async function forgotPassword(req: Request, res: Response) {
-  await auth.forgotPassword(body<{ email: string }>(req).email);
+  // A minimum answer time, so a known address cannot be told apart by how quickly the reply comes.
+  await Promise.all([auth.forgotPassword(body<{ email: string }>(req).email), delay(env.NODE_ENV === 'test' ? 0 : 1500)]);
   sendSuccess(res, { message: 'If an account exists for that email, we have sent a password reset link.' });
 }
 

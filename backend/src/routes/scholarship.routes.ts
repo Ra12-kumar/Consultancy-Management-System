@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { authenticate, requirePermission, requireRole, requireVerifiedEmail } from '../middleware/auth.js';
+import { submitLimiter } from '../middleware/rateLimits.js';
 import { validate } from '../middleware/validate.js';
 import * as s from '../services/scholarship.service.js';
 import { publicCache } from '../services/cache.service.js';
@@ -30,7 +31,7 @@ scholarshipRouter.get('/:slug', publicCache('scholarships'), validate({ params: 
 // ---- Student applications: /api/scholarship-applications ----
 export const scholarshipApplicationRouter = Router();
 scholarshipApplicationRouter.get('/', ...student, async (req, res) => sendSuccess(res, await s.myScholarshipApplications(req)));
-scholarshipApplicationRouter.post('/', ...student, requireVerifiedEmail, validate({ body: v.applyBody }), async (req, res) => sendSuccess(res, await s.applyForScholarship(req, b(req)), { status: 201 }));
+scholarshipApplicationRouter.post('/', ...student, requireVerifiedEmail, submitLimiter, validate({ body: v.applyBody }), async (req, res) => sendSuccess(res, await s.applyForScholarship(req, b(req)), { status: 201 }));
 scholarshipApplicationRouter.post('/:reference/withdraw', ...student, requireVerifiedEmail, validate({ params: v.referenceParams }), async (req, res) =>
   sendSuccess(res, await s.withdrawScholarshipApplication(req, (req.valid.params as { reference: string }).reference)),
 );

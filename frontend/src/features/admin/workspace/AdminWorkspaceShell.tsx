@@ -10,7 +10,7 @@ import { apiGet } from "@/services/api";
 import type { EnquiryStatus } from "@/types/enquiry";
 import { Icon, type IconName } from "./icons";
 
-// Admin workspace frame from the client design ("Udaan admin dashboard"): a light side panel with grouped
+// Admin workspace frame from the client design ("UddanPath Consultancy admin dashboard"): a light side panel with grouped
 // sections and live counts, and a top bar with the page trail, a jump-to search, new-enquiry bell and the
 // account menu. It only decides what is SHOWN; the backend checks the session, role and permission on
 // every request.
@@ -23,18 +23,13 @@ type SummaryCounts = { totals?: { students: number }; students: { total: number 
 const BASE = "/admin";
 import { adminChrome } from "./chrome";
 import AdminLoading from "./AdminLoading";
+import { MfaCard } from "@/features/admin/stage7/AdminStage7";
 
 function Brand() {
   return (
-    <Link href={BASE} className="flex items-center gap-2.5 rounded-lg focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none" aria-label="Udaan admin dashboard">
-      <span aria-hidden="true" className="inline-flex size-9 items-center justify-center rounded-xl bg-navy text-gold ring-1 ring-gold/40">
-        <svg viewBox="0 0 24 24" className="size-5" fill="currentColor">
-          <path d="M12 3 1 9l11 6 9-4.9V17h2V9L12 3Zm-6 9.6V16c0 1.7 2.7 3 6 3s6-1.3 6-3v-3.4l-6 3.3-6-3.3Z" />
-        </svg>
-      </span>
-      <span className="leading-tight">
-        <span className="block text-[17px] font-semibold">Udaan</span>
-      </span>
+    <Link href={BASE} className="flex items-center gap-2.5 rounded-lg focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none" aria-label="UddanPath Consultancy admin dashboard">
+      {/* eslint-disable-next-line @next/next/no-img-element -- local logo */}
+      <img src="/udan/udpath-logo.png" alt="UddanPath Consultancy" width={1536} height={1024} className="h-14 w-auto rounded-lg" />
     </Link>
   );
 }
@@ -42,7 +37,7 @@ function Brand() {
 const initial = (name: string) => name.trim().charAt(0).toUpperCase() || "A";
 
 export default function AdminWorkspaceShell({ groups, children }: { groups: WorkspaceGroup[]; children: ReactNode }) {
-  const { status, user, signOut } = useAuth();
+  const { status, user, signOut, refresh } = useAuth();
   const pathname = usePathname();
   const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -235,7 +230,21 @@ export default function AdminWorkspaceShell({ groups, children }: { groups: Work
           </div>
         </header>
         <main id="main" className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-          {children}
+          {user.mfaSetupRequired ? (
+            <div className="max-w-2xl space-y-4">
+              <Alert tone="warning" title="Turn on two-step sign-in to continue">
+                Administrators must protect their account with an authenticator app before using the admin area.
+              </Alert>
+              <MfaCard />
+              {user.mfaEnabled && (
+                <button type="button" onClick={() => void refresh()} className="min-h-11 rounded-xl bg-primary px-5 text-sm font-semibold text-primary-fg">
+                  I saved my recovery codes: continue
+                </button>
+              )}
+            </div>
+          ) : (
+            children
+          )}
         </main>
       </div>
     </div>

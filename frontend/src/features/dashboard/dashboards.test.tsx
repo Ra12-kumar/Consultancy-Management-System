@@ -65,10 +65,12 @@ describe("student dashboard (client design)", () => {
     }) as never);
     render(<StudentHome />);
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/, Ram$/);
-    expect(await screen.findByText("80%")).toBeInTheDocument();
+    expect((await screen.findAllByText("80%")).length).toBe(2); // stat tile + profile card
     expect(screen.getByText("Add your Class 12 marks to unlock eligibility checks.")).toBeInTheDocument();
-    expect(await screen.findByText("Counsellor: Priya S.")).toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "Your enquiry" })).getByRole("link", { name: "ENQ-2026-0042" })).toHaveAttribute("href", "/student/enquiries/ENQ-2026-0042");
+    expect(await screen.findByText("Priya S.")).toBeInTheDocument();
+    expect(screen.getByText("ENQ-2026-0042", { selector: "p" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Track →" })).toHaveAttribute("href", "/student/enquiries/ENQ-2026-0042");
+    expect(screen.queryByText(/Fees & payments|payment/i)).toBeNull();
     const steps = screen.getByRole("list", { name: "Admission progress" });
     expect(within(steps).getByText("Counselling").closest("li")).toHaveAttribute("aria-current", "step");
   });

@@ -1,4 +1,4 @@
-# API: stateless Express pods (sessions in MongoDB, cache and rate limits in Redis), so any pod can serve any
+# API: stateless Express pods (sessions in PostgreSQL, cache and rate limits in Redis), so any pod can serve any
 # request. Uploads need a volume every pod can write to (ReadWriteMany, see uploads-pvc in storage.yaml).
 apiVersion: apps/v1
 kind: Deployment
@@ -17,6 +17,8 @@ spec:
     metadata:
       labels: { app.kubernetes.io/name: api, app.kubernetes.io/part-of: education-consultancy }
     spec:
+      # The app never calls the Kubernetes API, so no cluster credential is placed in the pod.
+      automountServiceAccountToken: false
       # The API finishes in-flight requests within 8 s of SIGTERM; give it a little more.
       terminationGracePeriodSeconds: 20
       securityContext:
@@ -53,7 +55,7 @@ spec:
             periodSeconds: 15
             timeoutSeconds: 3
             failureThreshold: 3
-          # Readiness: 503 while MongoDB is unreachable, so the pod gets no traffic until it can serve it.
+          # Readiness: 503 while PostgreSQL is unreachable, so the pod gets no traffic until it can serve it.
           readinessProbe:
             httpGet: { path: /api/health/ready, port: http }
             periodSeconds: 10

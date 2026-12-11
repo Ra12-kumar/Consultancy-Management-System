@@ -1,18 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { SelectField, TextField } from "@/components/ui/Field";
 import { Alert, Avatar, Badge, Card, EmptyState } from "@/components/ui/Feedback";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { useApiData } from "@/hooks/useApiData";
-import { api, apiGet, apiPatch, apiPost, fieldErrors } from "@/services/api";
+import { api, apiGet, apiPatch } from "@/services/api";
 import type { ApiError, PageMeta, User } from "@/types/api";
 import { ADMIN_LABELS, SOURCE_LABELS, StatusBadge } from "@/features/enquiry/shared";
 import type { EnquiryStatus, LeadSource } from "@/types/enquiry";
 import { BarList, DailyColumns } from "./Charts";
-import InviteCodes from "./InviteCodes";
 import { EmailStatusBadge, LoadState, PageTitle, Pager, fmtDate } from "./shared";
 
 const page = async <T,>(path: string, signal: AbortSignal) => {
@@ -459,26 +458,9 @@ function PermissionPicker({ value, onChange, allowed }: { value: string[]; onCha
 export function AdminTeam() {
   const { user } = useAuth();
   const admins = useApiData((signal) => apiGet<User[]>("/admin/admins", { signal }), []);
-  const [invite, setInvite] = useState({ name: "", email: "", permissions: ["students.read"] as string[] });
-  const [errors, setErrors] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState<{ tone: "success" | "error"; text: string } | null>(null);
   const [editing, setEditing] = useState<{ id: string; permissions: string[] } | null>(null);
   const mine = user?.permissions ?? [];
-
-  async function sendInvite(e: FormEvent) {
-    e.preventDefault();
-    setMsg(null);
-    setErrors({});
-    try {
-      const u = await apiPost<User>("/admin/admins", { ...invite, name: invite.name.trim(), email: invite.email.trim() });
-      setMsg({ tone: "success", text: `Invitation sent to ${u.email}. They choose their own password from the email link (valid 72 hours).` });
-      setInvite({ name: "", email: "", permissions: ["students.read"] });
-      admins.reload();
-    } catch (err) {
-      setErrors(fieldErrors(err));
-      setMsg({ tone: "error", text: (err as ApiError).message });
-    }
-  }
 
   async function savePermissions() {
     if (!editing) return;
@@ -494,22 +476,8 @@ export function AdminTeam() {
 
   return (
     <div className="space-y-6">
-      <PageTitle title="Administrators" subtitle="Invite administrators with only the permissions they need. Nobody can change their own permissions." />
+      <PageTitle title="Administrators" subtitle="The administrators of this application. Nobody can change their own permissions." />
       {msg && <Alert tone={msg.tone}>{msg.text}</Alert>}
-      <Card>
-        <h2 className="font-semibold">Invite an administrator</h2>
-        <form onSubmit={sendInvite} className="mt-4 space-y-4" noValidate>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <TextField label="Full name" value={invite.name} onChange={(e) => setInvite((x) => ({ ...x, name: e.target.value }))} error={errors.name} />
-            <TextField label="Email" type="email" value={invite.email} onChange={(e) => setInvite((x) => ({ ...x, email: e.target.value }))} error={errors.email} />
-          </div>
-          <PermissionPicker value={invite.permissions} allowed={mine} onChange={(permissions) => setInvite((x) => ({ ...x, permissions }))} />
-          <Button type="submit" variant="gold">
-            Send invitation
-          </Button>
-        </form>
-      </Card>
-      <InviteCodes renderPermissions={(value, onChange) => <PermissionPicker value={value} allowed={mine} onChange={onChange} />} />
       <Card>
         <h2 className="font-semibold">Current administrators</h2>
         {!admins.data ? (

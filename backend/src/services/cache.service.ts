@@ -7,7 +7,7 @@ import { logger } from '../utils/logger.js';
 //   <prefix>:cache:<namespace>:v<version>:<url>
 // An admin change bumps the namespace version (<prefix>:cachever:<namespace>), so every older entry is
 // skipped at once and expires on its own (TTL). Without Redis, or if Redis fails, requests go straight to
-// MongoDB as before. Student or staff data is never cached here.
+// PostgreSQL as before. Student or staff data is never cached here.
 
 export type CacheNamespace = 'catalog' | 'site' | 'scholarships';
 const ALL: CacheNamespace[] = ['catalog', 'site', 'scholarships'];

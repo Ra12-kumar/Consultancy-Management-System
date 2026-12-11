@@ -1,6 +1,6 @@
 import { env } from '../config/env.js';
-import { CollegeModel, normalizeName } from '../models/College.js';
-import { CollegeFeeModel } from '../models/CollegeFee.js';
+import { prisma } from '../config/database.js';
+import { normalizeName } from '../models/College.js';
 import { ApiError } from '../utils/ApiError.js';
 import { logger } from '../utils/logger.js';
 import { safeExternalUrl } from '../utils/safeUrl.js';
@@ -13,7 +13,7 @@ import { officialWebsite } from './wikidata.service.js';
 //   Auth: "Authorization: Bearer cdb_…". Daily quota per key (free plan: 30–50 a day), resets at midnight UTC;
 //   X-RateLimit-Remaining is sent on every response.
 // It has no course, fee, ownership, website or location-filter data, and its terms say nothing about storing
-// results, so nothing is written to MongoDB: answers are cached in memory only, for a few hours.
+// results, so nothing is written to the database: answers are cached in memory only, for a few hours.
 
 const BASE = 'https://api.collegedb.in'; // the only host this service ever calls
 const TIMEOUT_MS = 8000;
@@ -130,8 +130,8 @@ type ExternalCollege = { id: string; name: string; city: string; state: string }
 // so verified fees come only from our data, never from the provider.
 async function withLocalMatches(results: ExternalCollege[]) {
   const names = results.map((r) => normalizeName(r.name));
-  const local = (await CollegeModel.find({ status: 'published', normalizedName: { $in: names } }).select('name slug state normalizedName listingLevel isSample website').lean()) as Array<Record<string, unknown>>;
-  const feeColleges = new Set((await CollegeFeeModel.distinct('college', { status: 'published', college: { $in: local.map((l) => l._id) } })).map(String));
+  const local = (await prisma.college.findMany({ where: { status: 'published', normalizedName: { in: names } }, select: { id: true, name: true, slug: true, state: true, normalizedName: true, listingLevel: true, isSample: true, website: true }, orderBy: { id: 'asc' } })).map((c) => ({ ...c, _id: c.id })) as Array<Record<string, unknown>>;
+  const feeColleges = new Set((await prisma.collegeFee.findMany({ where: { status: 'published', collegeId: { in: local.map((l) => String(l._id)) } }, distinct: ['collegeId'], select: { collegeId: true } })).map((f) => f.collegeId));
   return results.map((r) => {
     const match = local.find((l) => l.normalizedName === normalizeName(r.name) && (!r.state || !l.state || String(l.state).toLowerCase() === r.state.toLowerCase()));
     return {

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import * as c from '../controllers/auth.controller.js';
 import { authenticate } from '../middleware/auth.js';
-import { emailRequestLimiter, loginLimiter, otpLimiter, registerLimiter, tokenLimiter } from '../middleware/rateLimits.js';
+import { emailRequestLimiter, loginLimiter, otpLimiter, passwordCheckLimiter, registerLimiter, tokenLimiter } from '../middleware/rateLimits.js';
 import { validate } from '../middleware/validate.js';
 import { changePasswordBody, emailOnlyBody, loginBody, newPasswordBody, otpBody, registerBody, tokenBody } from '../validators/auth.validators.js';
 
@@ -21,4 +21,4 @@ authRouter.post('/resend-verification', ...emailRequestLimiter, validate({ body:
 authRouter.post('/forgot-password', ...emailRequestLimiter, validate({ body: emailOnlyBody }), c.forgotPassword);
 authRouter.post('/reset-password', tokenLimiter, validate({ body: newPasswordBody }), c.resetPassword);
 authRouter.post('/set-password', tokenLimiter, validate({ body: newPasswordBody }), c.setPassword);
-authRouter.post('/change-password', authenticate, validate({ body: changePasswordBody }), c.changePassword);
+authRouter.post('/change-password', authenticate, passwordCheckLimiter, validate({ body: changePasswordBody }), c.changePassword);

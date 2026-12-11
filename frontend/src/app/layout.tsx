@@ -5,6 +5,9 @@ import SiteFooter from "@/components/SiteFooter";
 import SiteHeader from "@/components/SiteHeader";
 import { AuthProvider } from "@/features/auth/AuthProvider";
 import { SiteBanners } from "@/features/content/ContentPage";
+import CookieNotice from "@/features/content/CookieNotice";
+import { SITE_NAME } from "@/lib/seo";
+import { siteUrl } from "@/lib/siteUrl";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -18,7 +21,15 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: { default: "Udaan: higher-education admissions in India", template: "%s · Udaan" },
+  // Canonical addresses and sharing images are completed with the site's public address (FRONTEND_URL).
+  metadataBase: new URL(siteUrl()),
+  applicationName: SITE_NAME,
+  keywords: ["education consultancy", "college admission guidance", "admission counselling India", "college search", "courses and fees", "scholarships"],
+  openGraph: { type: "website", siteName: SITE_NAME, locale: "en_IN", images: ["/udan/campus-life.jpg"] },
+  twitter: { card: "summary_large_image" },
+  // Google Search Console ownership check (HTML tag method); omitted until the value is set.
+  verification: { google: process.env.GOOGLE_SITE_VERIFICATION || undefined },
+  title: { default: "UddanPath Consultancy: higher-education admissions in India", template: "%s · UddanPath Consultancy" },
   description: "Explore courses, compare colleges, discover scholarships, and plan your higher education with expert guidance.",
 };
 
@@ -37,6 +48,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <SiteBanners />
           {children}
           <SiteFooter />
+          <CookieNotice />
         </AuthProvider>
       </body>
     </html>

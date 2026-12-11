@@ -119,7 +119,7 @@ export default function UdanCallbackForm() {
             <label className="flex items-start gap-3 text-[11px] leading-[1.7] text-[#5c6974]">
               <input type="checkbox" name="consent" required className="mt-0.5 size-4 shrink-0 accent-[#10283f]" />
               <span>
-                I agree to be contacted by Udaan about my enquiry and have read the{" "}
+                I agree to be contacted by UddanPath Consultancy about my enquiry and have read the{" "}
                 <Link href="/privacy" className="underline">
                   Privacy Policy
                 </Link>

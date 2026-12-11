@@ -20,6 +20,9 @@ patches:
       - { op: replace, path: /data/FRONTEND_URL, value: https://staging.udaan.example.com }
       - { op: replace, path: /data/CORS_ORIGINS, value: https://staging.udaan.example.com }
       - { op: replace, path: /data/REDIS_PREFIX, value: consultancy-staging }
+  - target: { kind: ConfigMap, name: web-config }
+    patch: |
+      - { op: replace, path: /data/FRONTEND_URL, value: https://staging.udaan.example.com }
   - target: { kind: Ingress, name: education-consultancy }
     patch: |
       - { op: replace, path: /spec/rules/0/host, value: staging.udaan.example.com }

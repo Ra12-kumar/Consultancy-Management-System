@@ -6,7 +6,7 @@ import { seedCatalog } from './catalog-data.js';
 
 async function main() {
   if (env.isProduction) throw new Error('Refusing to seed sample data into a production database');
-  await connectDatabase(env.MONGODB_URI, { attempts: 1 });
+  await connectDatabase(env.DATABASE_URL, { attempts: 1 });
   const added = await seedCatalog();
   console.error(`Catalogue seed complete. Added: ${Object.entries(added).map(([k, n]) => `${n} ${k}`).join(', ')}.`);
   console.error('Sample colleges are fictional and labelled "Sample data – not a real institution". Remove them with: npm run seed:remove-samples');

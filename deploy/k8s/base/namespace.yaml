@@ -1,4 +1,4 @@
-# Everything for the Udaan education consultancy system lives in its own namespace.
+# Everything for the UddanPath Consultancy system lives in its own namespace.
 apiVersion: v1
 kind: Namespace
 metadata:

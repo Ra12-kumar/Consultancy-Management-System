@@ -1,10 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { AuthTokenModel } from '../src/models/AuthToken.js';
-import { EmailOtpModel } from '../src/models/EmailOtp.js';
-import { SessionModel } from '../src/models/Session.js';
-import { UserModel } from '../src/models/User.js';
+import { prisma } from '../src/config/database.js';
 import { PASSWORD, client, codeFromEmail, outbox, registerStudent, tokenFromEmail, useTestDb } from './helpers.js';
 import { processEmailQueue } from '../src/services/emailWorker.js';
+import { issueToken } from '../src/services/token.service.js';
 
 useTestDb();
 
@@ -19,13 +17,13 @@ describe('registration', () => {
     const c = client();
     const res = await c.post('/api/auth/register', { ...valid('Ravi@Example.com'), qualification: 'class_12', preferredCourse: 'B.Tech', preferredLocation: 'Bengaluru' });
     expect(res.status).toBe(201);
-    const user = await UserModel.findOne({ email: 'ravi@example.com' }).select('+passwordHash').lean();
+    const user = await prisma.user.findUnique({ where: { email: 'ravi@example.com' } });
     expect(user).toMatchObject({ role: 'student', mobile: '+919876543210', emailVerifiedAt: null });
     expect(user!.passwordHash).toMatch(/^\$argon2id\$/);
     const code = await codeFromEmail('ravi@example.com');
     expect(outbox[0]).toMatchObject({ to: 'ravi@example.com', subject: expect.stringContaining('verify') });
     expect(outbox[0]!.html).toContain(code);
-    const otp = await EmailOtpModel.findOne({ user: user!._id }).lean();
+    const otp = await prisma.emailOtp.findFirst({ where: { userId: user!.id } });
     expect(otp!.codeHash).toMatch(/^[a-f0-9]{64}$/);
     expect(JSON.stringify(otp)).not.toContain(code);
     expect(JSON.stringify(res.body)).not.toMatch(/passwordHash|argon2|\d{6}/);
@@ -38,21 +36,26 @@ describe('registration', () => {
     const c = client();
     const smuggled = await c.post('/api/auth/register', { ...valid(), role: 'admin' });
     expect(smuggled.status).toBe(422);
-    expect(await UserModel.countDocuments()).toBe(0);
+    expect(await prisma.user.count()).toBe(0);
     const bad = await c.post('/api/auth/register', { name: 'R', email: 'nope', mobile: '123', password: 'short' });
     expect(bad.status).toBe(422);
     expect([...new Set(bad.body.error.details.map((d: { field: string }) => d.field))].sort()).toEqual(['email', 'mobile', 'name', 'password']);
   });
 
-  it('answers a duplicate email exactly like a new one, creates no second account, and tells the owner', async () => {
+  it('refuses a duplicate email with a clear message, creates no second account and sends no email', async () => {
     const c = client();
     const first = await c.post('/api/auth/register', valid());
-    const second = await c.post('/api/auth/register', { ...valid(), name: 'Someone Else' });
-    expect(second.status).toBe(first.status);
-    expect(second.body).toEqual(first.body);
-    expect(await UserModel.countDocuments({ email: 'ravi@example.com' })).toBe(1);
+    expect(first.status).toBe(201);
     await processEmailQueue();
-    expect(outbox.map((m) => m.subject)).toEqual(expect.arrayContaining([expect.stringContaining('someone tried to register')]));
+    const sent = outbox.length;
+    const second = await c.post('/api/auth/register', { ...valid(), name: 'Someone Else' });
+    expect(second.status).toBe(409);
+    expect(second.body.error.code).toBe('EMAIL_EXISTS');
+    expect(second.body.error.message).toMatch(/already registered/i);
+    expect(await prisma.user.count({ where: { email: 'ravi@example.com' } })).toBe(1);
+    await processEmailQueue();
+    expect(outbox).toHaveLength(sent);
+    expect(outbox.map((m) => m.subject)).not.toEqual(expect.arrayContaining([expect.stringContaining('someone tried to register')]));
   });
 });
 
@@ -80,7 +83,7 @@ describe('email verification by code', () => {
     const c = client();
     await c.post('/api/auth/register', valid());
     const code = await codeFromEmail('ravi@example.com');
-    await EmailOtpModel.updateMany({}, { $set: { expiresAt: new Date(Date.now() - 1000) } });
+    await prisma.emailOtp.updateMany({ data: { expiresAt: new Date(Date.now() - 1000) } });
     const expired = await c.post('/api/auth/verify-otp', { email: 'ravi@example.com', code });
     const unknown = await c.post('/api/auth/verify-otp', { email: 'nobody@example.com', code });
     expect(expired.status).toBe(400);
@@ -89,12 +92,12 @@ describe('email verification by code', () => {
     expect((await c.post('/api/auth/verify-otp', { email: 'ravi@example.com', code: '12ab56' })).status).toBe(422);
 
     // A new code (after the resend cooldown), then 5 wrong guesses make even the right code stop working.
-    await EmailOtpModel.updateMany({}, { $set: { lastSentAt: new Date(Date.now() - 61_000) } });
+    await prisma.emailOtp.updateMany({ data: { lastSentAt: new Date(Date.now() - 61_000) } });
     expect((await c.post('/api/auth/resend-verification', { email: 'ravi@example.com' })).status).toBe(200);
     const fresh = await codeFromEmail('ravi@example.com');
     for (let i = 0; i < 5; i += 1) expect((await c.post('/api/auth/verify-otp', { email: 'ravi@example.com', code: otherCode(fresh) })).status).toBe(400);
     expect((await c.post('/api/auth/verify-otp', { email: 'ravi@example.com', code: fresh })).status).toBe(400);
-    expect(await UserModel.countDocuments({ emailVerifiedAt: { $ne: null } })).toBe(0);
+    expect(await prisma.user.count({ where: { emailVerifiedAt: { not: null } } })).toBe(0);
   });
 
   it('resends at most once a minute, with the same answer for unknown emails; only the newest code works', async () => {
@@ -108,7 +111,7 @@ describe('email verification by code', () => {
     expect(known.body).toEqual(unknown.body);
     await processEmailQueue();
     expect(mails()).toHaveLength(1); // still within the cooldown
-    await EmailOtpModel.updateMany({}, { $set: { lastSentAt: new Date(Date.now() - 61_000) } });
+    await prisma.emailOtp.updateMany({ data: { lastSentAt: new Date(Date.now() - 61_000) } });
     await c.post('/api/auth/resend-verification', { email: 'ravi@example.com' });
     await processEmailQueue();
     expect(mails()).toHaveLength(2);
@@ -120,13 +123,13 @@ describe('email verification by code', () => {
   it('links from older verification emails still work once and cannot be guessed', async () => {
     const c = client();
     await c.post('/api/auth/register', valid());
-    const user = await UserModel.findOne({ email: 'ravi@example.com' }).lean();
+    const user = await prisma.user.findUnique({ where: { email: 'ravi@example.com' } });
     const { issueToken } = await import('../src/services/token.service.js');
-    const { token } = await issueToken(String(user!._id), 'verify_email');
+    const { token } = await issueToken(user!.id, 'verify_email');
     expect((await c.post('/api/auth/verify-email', { token })).body.data.user.emailVerified).toBe(true);
     expect((await c.post('/api/auth/verify-email', { token })).body.error.code).toBe('INVALID_TOKEN');
     expect((await c.post('/api/auth/verify-email', { token: 'x'.repeat(43) })).status).toBe(400);
-    expect(await AuthTokenModel.countDocuments({ usedAt: { $ne: null } })).toBe(1);
+    expect(await prisma.authToken.count({ where: { usedAt: { not: null } } })).toBe(1);
   });
 });
 
@@ -169,7 +172,7 @@ describe('sign-in and sessions', () => {
     await b.post('/api/auth/login', { email, password: PASSWORD });
     await a.post('/api/auth/logout-all');
     expect((await b.get('/api/auth/me')).status).toBe(401);
-    expect(await SessionModel.countDocuments()).toBe(0);
+    expect(await prisma.session.count()).toBe(0);
   });
 
   it('refuses cookie-authenticated writes from another site (CSRF)', async () => {
@@ -202,7 +205,7 @@ describe('password reset and change', () => {
     const { email } = await registerStudent();
     await client().post('/api/auth/forgot-password', { email });
     const token = await tokenFromEmail(email, '/reset-password');
-    await AuthTokenModel.updateMany({ type: 'reset_password' }, { $set: { expiresAt: new Date(Date.now() - 1) } });
+    await prisma.authToken.updateMany({ where: { type: 'reset_password' }, data: { expiresAt: new Date(Date.now() - 1) } });
     expect((await client().post('/api/auth/reset-password', { token, password: 'New-pass-2026x' })).body.error.code).toBe('INVALID_TOKEN');
   });
 
@@ -214,5 +217,25 @@ describe('password reset and change', () => {
     expect((await c.post('/api/auth/change-password', { currentPassword: PASSWORD, newPassword: 'New-pass-2026x' })).status).toBe(200);
     expect((await c.get('/api/auth/me')).status).toBe(200);
     expect((await other.get('/api/auth/me')).status).toBe(401);
+  });
+
+  it('cancels an unused invite link when the password is reset', async () => {
+    const { email } = await registerStudent();
+    const user = await prisma.user.findUnique({ where: { email } });
+    const { token: invite } = await issueToken(user!.id, 'set_password');
+    await client().post('/api/auth/forgot-password', { email });
+    const reset = await tokenFromEmail(email, '/reset-password');
+    expect((await client().post('/api/auth/reset-password', { token: reset, password: 'New-pass-2026x' })).status).toBe(200);
+    expect((await client().post('/api/auth/set-password', { token: invite, password: 'Other-pass-2026' })).body.error.code).toBe('INVALID_TOKEN');
+    expect((await client().post('/api/auth/login', { email, password: 'New-pass-2026x' })).status).toBe(200);
+  });
+
+  it('cancels an unused reset link when the password is changed', async () => {
+    const { c, email } = await registerStudent();
+    await client().post('/api/auth/forgot-password', { email });
+    const token = await tokenFromEmail(email, '/reset-password');
+    expect((await c.post('/api/auth/change-password', { currentPassword: PASSWORD, newPassword: 'New-pass-2026x' })).status).toBe(200);
+    expect((await client().post('/api/auth/reset-password', { token, password: 'Other-pass-2026' })).body.error.code).toBe('INVALID_TOKEN');
+    expect((await client().post('/api/auth/login', { email, password: 'New-pass-2026x' })).status).toBe(200);
   });
 });

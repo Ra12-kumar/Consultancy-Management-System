@@ -22,6 +22,10 @@ export type User = {
   photoUrl?: string | null;
   // Admins only: two-step sign-in is on.
   mfaEnabled?: boolean;
+  // Set for an admin who must turn on two-step sign-in before using the admin area.
+  mfaSetupRequired?: boolean;
+  // Set for a counsellor who still uses the temporary password and must choose their own first.
+  mustChangePassword?: boolean;
 };
 
 export type PageMeta = { page: number; limit: number; total: number; totalPages: number };

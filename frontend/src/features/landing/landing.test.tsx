@@ -11,7 +11,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: nav.push }) }));
 
 beforeEach(() => vi.clearAllMocks());
 
-describe("Udaan landing page", () => {
+describe("UddanPath Consultancy landing page", () => {
   it("sends hero searches to the college finder or the course browser", async () => {
     expect(searchHref("colleges", " iit ", "")).toBe("/colleges?q=iit");
     expect(searchHref("colleges", "law", "state:Delhi")).toBe("/colleges?q=law&state=Delhi");

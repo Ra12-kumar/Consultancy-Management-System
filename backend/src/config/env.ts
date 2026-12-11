@@ -8,6 +8,8 @@ import { z } from 'zod';
 // process stops before anything starts, printing variable names and rules only, never values.
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+// The project folder (where .env and storage/ live), for the database scripts.
+export const PROJECT_ROOT = projectRoot;
 dotenv.config({ path: path.join(projectRoot, '.env'), quiet: true });
 
 const emptyToUndefined = (v: unknown) => (v === '' ? undefined : v);
@@ -23,12 +25,17 @@ const csv = z.preprocess(emptyToUndefined, z.string().default('')).transform((v)
 const schema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-    APP_NAME: z.string().default('Udaan'),
+    APP_NAME: z.string().default('UddanPath Consultancy'),
     BACKEND_PORT: z.coerce.number().int().min(1).max(65535).default(5100),
     FRONTEND_URL: z.string().url().default('http://localhost:3000'),
     // Browser origins allowed to call the API (CORS) and to send cookie-authenticated writes (CSRF check).
     CORS_ORIGINS: csv,
-    MONGODB_URI: z.string().regex(/^mongodb(\+srv)?:\/\//, 'must be a mongodb:// or mongodb+srv:// URI'),
+    // PostgreSQL (Neon): the POOLED connection string the app uses. DIRECT_URL (non-pooled) is used only by
+    // Prisma migrations.
+    DATABASE_URL: z.string().regex(/^postgres(ql)?:\/\//, 'must be a postgresql:// connection string'),
+    DIRECT_URL: z.preprocess(emptyToUndefined, z.string().regex(/^postgres(ql)?:\/\//, 'must be a postgresql:// connection string').optional()),
+    // Connections per API instance. Neon's pooler multiplexes them; keep it small on the free plan.
+    DATABASE_POOL_SIZE: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(100).default(10)),
     SESSION_SECRET: z.string().min(32, 'must be at least 32 characters'),
     SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(30).default(7),
     SESSION_MAX_DAYS: z.coerce.number().int().min(1).max(90).default(30),
@@ -37,13 +44,18 @@ const schema = z
     API_RATE_LIMIT: z.coerce.number().int().positive().default(300),
     LOGIN_RATE_LIMIT: z.coerce.number().int().positive().default(10),
     AUTH_RATE_LIMIT: z.coerce.number().int().positive().default(5),
+    // Per signed-in student: messages, enquiries, feedback and requests per hour; file uploads per 15 minutes.
+    SUBMIT_RATE_LIMIT: z.coerce.number().int().positive().default(60),
+    UPLOAD_RATE_LIMIT: z.coerce.number().int().positive().default(30),
+    // true: administrators must turn on two-step sign-in before they can use any admin function.
+    ADMIN_MFA_REQUIRED: bool,
     SMTP_HOST: optionalString,
     SMTP_PORT: z.preprocess(emptyToUndefined, z.coerce.number().int().positive().optional()),
     SMTP_SECURE: bool,
     SMTP_USER: optionalString,
     SMTP_PASS: optionalString,
     EMAIL_FROM: z.preprocess(emptyToUndefined, z.string().email('must be an email address').optional()),
-    EMAIL_FROM_NAME: z.string().default('Udaan'),
+    EMAIL_FROM_NAME: z.string().default('UddanPath Consultancy'),
     // Registration refuses email domains that cannot receive mail (DNS check). Set to false to turn it off.
     EMAIL_DOMAIN_CHECK: z.preprocess(emptyToUndefined, z.enum(['true', 'false']).optional()),
     // Brevo transactional email API key (xkeysib-…). With EMAIL_FROM (a Brevo-verified sender) it is used
@@ -54,6 +66,11 @@ const schema = z
     // Private file storage (photos, documents). Relative paths are resolved from the project root; keep it
     // outside any public web folder.
     UPLOAD_DIR: z.preprocess(emptyToUndefined, z.string().default('storage/uploads')),
+    // College website check (14,000+ links, runs in the background after the server is listening). On by default.
+    // Set WEBSITE_CHECK=false on hosts with little CPU or a disk that is wiped on restart (the saved results would be
+    // lost and every restart would start the whole check again); WEBSITE_CHECK_DELAY_SECONDS waits before it starts.
+    WEBSITE_CHECK: z.preprocess(emptyToUndefined, z.enum(["true", "false"]).default("true")),
+    WEBSITE_CHECK_DELAY_SECONDS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(0).max(3600).default(0)),
     // Swagger UI at /api/docs: on by default outside production.
     API_DOCS: z.preprocess(emptyToUndefined, z.enum(['true', 'false']).optional()),
     // Razorpay (online payment of the consultancy service charge). Payments stay off until all are set.
@@ -69,12 +86,13 @@ const schema = z
     REDIS_PREFIX: z.preprocess(emptyToUndefined, z.string().regex(/^[a-z0-9:_-]{1,40}$/).default('consultancy')),
     // How long public catalogue answers stay cached (seconds). Admin changes clear the cache at once.
     CACHE_TTL_SECONDS: z.coerce.number().int().min(5).max(86_400).default(300),
+    // Prometheus metrics at /api/metrics need a bearer token of at least 24 characters; without one the route does not exist.
+    METRICS_TOKEN: z.preprocess(emptyToUndefined, z.string().min(24, 'must be at least 24 characters').optional()),
+    // Error tracking (Sentry or compatible). Off when empty. Only server errors are sent, with request bodies, cookies and headers removed.
+    SENTRY_DSN: z.preprocess(emptyToUndefined, z.string().url('must be a DSN URL').optional()),
+    SENTRY_ENVIRONMENT: z.preprocess(emptyToUndefined, z.string().max(40).optional()),
   })
   .superRefine((env, ctx) => {
-    // This project's data must never go to the Gym application's database.
-    if (/\/mockmentor_gym/i.test(env.MONGODB_URI)) {
-      ctx.addIssue({ code: 'custom', path: ['MONGODB_URI'], message: "points at the Gym application database; use this project's own database" });
-    }
     if (env.NODE_ENV === 'production') {
       if (!env.FRONTEND_URL.startsWith('https://')) ctx.addIssue({ code: 'custom', path: ['FRONTEND_URL'], message: 'must be https in production' });
       if (env.SESSION_SECRET.startsWith('replace_with')) ctx.addIssue({ code: 'custom', path: ['SESSION_SECRET'], message: 'must be a real secret in production' });
@@ -106,6 +124,7 @@ function load() {
     smtpConfigured: missingSmtp.length === 0,
     smtpMissing: missingSmtp,
     uploadDir: path.resolve(projectRoot, data.UPLOAD_DIR),
+    websiteCheck: data.WEBSITE_CHECK === "true",
     paymentsConfigured: Boolean(data.RAZORPAY_KEY_ID && data.RAZORPAY_KEY_SECRET),
     collegeDbConfigured: Boolean(data.COLLEGEDB_API_KEY),
     apiDocs: data.API_DOCS ? data.API_DOCS === 'true' : data.NODE_ENV !== 'production',

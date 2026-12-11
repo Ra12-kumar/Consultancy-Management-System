@@ -51,24 +51,13 @@ describe("registration form", () => {
     await waitFor(() => expect(nav.go).toHaveBeenCalledWith("/verify-email?sent=1&email=priya%40example.com"));
   });
 
-  it("is a student by default; counsellor and admin ask for an invitation code and send it with the role", async () => {
+  it("is student-only: no account type choice, no admin or counsellor sign-up, no invitation code", async () => {
     vi.mocked(apiPost).mockResolvedValue({ message: "ok" });
     render(<RegisterForm />);
-    expect(screen.getByRole("radio", { name: /Student/ })).toBeChecked();
+    expect(screen.queryByRole("radio", { name: /Student/ })).toBeNull();
     expect(screen.queryByLabelText(/Invitation code/)).toBeNull();
-    await userEvent.click(screen.getByRole("radio", { name: /Counsellor/ }));
-    expect(screen.queryByLabelText(/Highest qualification/)).toBeNull();
-    await userEvent.type(screen.getByLabelText(/Full name/), "Meera Nair");
-    await userEvent.type(screen.getByLabelText(/^Email/), "meera@example.com");
-    await userEvent.type(screen.getByLabelText(/Mobile number/), "9876512345");
-    await userEvent.type(screen.getByLabelText(/^Password/), "Str0ng-pass-2026");
-    await userEvent.type(screen.getByLabelText(/Confirm password/), "Str0ng-pass-2026");
-    await userEvent.click(screen.getByRole("button", { name: "Create counsellor account" }));
-    expect(screen.getByText("Enter the invitation code you received")).toBeInTheDocument();
-    expect(apiPost).not.toHaveBeenCalled();
-    await userEvent.type(screen.getByLabelText(/Invitation code/), "ABCD-EFGH-JKMN-PQRS");
-    await userEvent.click(screen.getByRole("button", { name: "Create counsellor account" }));
-    expect(apiPost).toHaveBeenCalledWith("/auth/register", { name: "Meera Nair", email: "meera@example.com", mobile: "9876512345", password: "Str0ng-pass-2026", accountType: "counsellor", inviteCode: "ABCD-EFGH-JKMN-PQRS" });
+    expect(screen.queryByRole("radio", { name: /Counsellor/ })).toBeNull();
+    expect(screen.queryByRole("radio", { name: /Admin/ })).toBeNull();
   });
 
   it("sends each role to its own dashboard", async () => {

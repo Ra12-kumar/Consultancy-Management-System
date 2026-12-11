@@ -1,14 +1,14 @@
 import { env } from '../config/env.js';
 import { getMailTransport } from '../config/mail.js';
-import { EmailDeliveryModel } from '../models/EmailDelivery.js';
+import { prisma } from '../config/database.js';
 import { decrypt } from '../utils/crypto.js';
 import { logger } from '../utils/logger.js';
 import { renderEmail, type TemplateName } from './emailTemplates.js';
 
-// Sends queued emails from the MongoDB outbox (collection emailDeliveryLogs).
+// Sends queued emails from the PostgreSQL outbox (table email_delivery_logs).
 // - Prompt: woken right after each enqueue; also polls every 10 s for retries.
-// - Reliable across restarts: the queue is in MongoDB (not an in-memory queue). It is not BullMQ/Redis; one
-//   message is claimed by one worker at a time through an atomic update, so several servers are safe.
+// - Reliable across restarts: the queue is in the database (not an in-memory queue). One message is claimed by one
+//   worker at a time (UPDATE … FOR UPDATE SKIP LOCKED), so several servers are safe.
 // - Retries with bounded backoff; after MAX_ATTEMPTS the message is marked failed.
 
 export const RETRY_DELAYS_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000, 6 * 60 * 60_000];
@@ -22,33 +22,42 @@ let lastDigestCheck = 0;
 
 const sanitize = (msg: string) => msg.replace(/xsmtpsib-[A-Za-z0-9-]+|xkeysib-[A-Za-z0-9-]+/g, '[key]').slice(0, 300);
 
+// A message in one of these states is never sent again, so its encrypted link or code is deleted.
+const FINISHED = ['sent', 'failed', 'not_sent_unconfigured'] as const;
+
+// Deletes the encrypted values still stored on finished messages (those recorded before they were deleted at once).
+export async function purgeFinishedSecrets() {
+  const r = await prisma.emailDelivery.updateMany({ where: { status: { in: [...FINISHED] }, secretParams: { not: null } }, data: { secretParams: null } });
+  return r.count;
+}
+
 // Sends every due message once. Returns how many were processed (for tests).
 export async function processEmailQueue(now = new Date()) {
   let processed = 0;
   for (;;) {
-    const msg = await EmailDeliveryModel.findOneAndUpdate(
-      { status: { $in: ['queued', 'retrying'] }, nextAttemptAt: { $lte: now }, $or: [{ lockedUntil: null }, { lockedUntil: { $lte: now } }] },
-      { $set: { status: 'sending', lockedUntil: new Date(now.getTime() + LOCK_MS) }, $inc: { attempts: 1 } },
-      { new: true, sort: { nextAttemptAt: 1 } },
-    )
-      .select('+secretParams')
-      .lean();
+    const [msg] = await prisma.$queryRaw<Array<{ id: string; to: string; template: string; params: Record<string, string>; secretParams: string | null; attempts: number }>>`
+      UPDATE email_delivery_logs SET status = 'sending', "lockedUntil" = ${new Date(now.getTime() + LOCK_MS)}, attempts = attempts + 1, "updatedAt" = now()
+      WHERE id = (
+        SELECT id FROM email_delivery_logs
+        WHERE status IN ('queued', 'retrying') AND "nextAttemptAt" <= ${now} AND ("lockedUntil" IS NULL OR "lockedUntil" <= ${now})
+        ORDER BY "nextAttemptAt" LIMIT 1 FOR UPDATE SKIP LOCKED)
+      RETURNING id, "to", template, params, "secretParams", attempts`;
     if (!msg) return processed;
     processed += 1;
 
     const secrets = msg.secretParams ? (JSON.parse(decrypt(msg.secretParams)) as Record<string, string>) : {};
-    const rendered = renderEmail(msg.template as TemplateName, { ...(msg.params as Record<string, string>), ...secrets });
+    const rendered = renderEmail(msg.template as TemplateName, { ...msg.params, ...secrets });
     const transport = getMailTransport();
 
     if (!transport) {
       // Email not configured: recorded honestly as not sent. Development prints the action link for testing.
-      await EmailDeliveryModel.updateOne({ _id: msg._id }, { $set: { status: 'not_sent_unconfigured', lockedUntil: null, lastError: `Email not configured (missing ${env.smtpMissing.join(', ')})` } });
+      await prisma.emailDelivery.update({ where: { id: msg.id }, data: { status: 'not_sent_unconfigured', secretParams: null, lockedUntil: null, lastError: `Email not configured (missing ${env.smtpMissing.join(', ')})`.slice(0, 300) } });
       if (!env.isProduction) logger.warn({ to: msg.to, template: msg.template, link: secrets.link ?? null }, 'Email NOT sent (SMTP not configured); link shown here for local testing');
       continue;
     }
     try {
       const { messageId, response } = await transport.send({ to: msg.to, subject: rendered.subject, html: rendered.html, text: rendered.text });
-      await EmailDeliveryModel.updateOne({ _id: msg._id }, { $set: { status: 'sent', sentAt: new Date(), providerMessageId: messageId, lockedUntil: null, lastError: '' } });
+      await prisma.emailDelivery.update({ where: { id: msg.id }, data: { status: 'sent', secretParams: null, sentAt: new Date(), providerMessageId: messageId?.slice(0, 200) ?? null, lockedUntil: null, lastError: '' } });
       // "sent" means the provider accepted it; Brevo's own logs show whether the mailbox received it.
       logger.info({ template: msg.template, messageId, providerResponse: response ?? null }, 'Email accepted by provider');
     } catch (err) {
@@ -58,10 +67,10 @@ export async function processEmailQueue(now = new Date()) {
       const permanent = e.permanent || (e.responseCode != null && e.responseCode >= 500 && e.responseCode !== 535) ? attempts >= 2 : false;
       const failed = permanent || attempts >= MAX_ATTEMPTS;
       const delay = RETRY_DELAYS_MS[Math.min(attempts - 1, RETRY_DELAYS_MS.length - 1)]!;
-      await EmailDeliveryModel.updateOne(
-        { _id: msg._id },
-        { $set: { status: failed ? 'failed' : 'retrying', lockedUntil: null, lastError: sanitize(`${e.responseCode ?? ''} ${e.message ?? 'Send failed'}`.trim()), nextAttemptAt: new Date(now.getTime() + delay) } },
-      );
+      await prisma.emailDelivery.update({
+        where: { id: msg.id },
+        data: { status: failed ? 'failed' : 'retrying', ...(failed && { secretParams: null }), lockedUntil: null, lastError: sanitize(`${e.responseCode ?? ''} ${e.message ?? 'Send failed'}`.trim()), nextAttemptAt: new Date(now.getTime() + delay) },
+      });
       logger.warn({ template: msg.template, attempts, failed, providerStatus: e.responseCode ?? null, reason: sanitize(e.message ?? '') }, 'Email send failed');
     }
   }

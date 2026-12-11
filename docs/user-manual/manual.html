@@ -1,0 +1,973 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{applicationName}} – User Manual</title>
+<style>
+  :root { --navy:#0b1f44; --gold:#c9a227; --ink:#1f2937; --muted:#5b6475; --line:#d8dde6; --soft:#f4f6fa; }
+  @page { size: A4; margin: 18mm 16mm 18mm 16mm;
+    @top-right { content: "{{applicationName}} · User Manual"; font: 8pt "Segoe UI", Arial, sans-serif; color: #7a8294; }
+    @bottom-left { content: "Version {{version}} · Prepared for {{clientName}}"; font: 8pt "Segoe UI", Arial, sans-serif; color: #7a8294; }
+    @bottom-right { content: "Page " counter(page); font: 600 8.5pt "Segoe UI", Arial, sans-serif; color: #0b1f44; }
+  }
+  @page cover { margin: 0; @top-right { content: none; } @bottom-left { content: none; } @bottom-right { content: none; } }
+  * { box-sizing: border-box; }
+  html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { margin: 0; font: 10.2pt/1.5 "Segoe UI", Arial, sans-serif; color: var(--ink); }
+  h1, h2, h3 { color: var(--navy); line-height: 1.25; break-after: avoid; }
+  h1 { font-size: 20pt; margin: 0 0 4mm; padding-bottom: 3mm; border-bottom: 2.5pt solid var(--gold); break-before: page; }
+  h2 { font-size: 13pt; margin: 7mm 0 2.5mm; }
+  h3 { font-size: 11pt; margin: 4mm 0 1.5mm; }
+  p { margin: 0 0 2.5mm; orphans: 3; widows: 3; }
+  ul, ol { margin: 0 0 3mm; padding-left: 6mm; }
+  li { margin-bottom: 1mm; }
+  ol.steps { list-style: none; padding: 0; counter-reset: s; }
+  ol.steps > li { counter-increment: s; position: relative; padding: 0.4mm 0 0.4mm 10mm; margin-bottom: 1.6mm; min-height: 6.5mm; break-inside: avoid; }
+  ol.steps > li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 6.4mm; height: 6.4mm; border-radius: 50%; background: var(--navy); color: #fff; font: 700 8.5pt/6.4mm "Segoe UI", Arial, sans-serif; text-align: center; }
+  b, strong { color: var(--navy); }
+  .ui { display: inline-block; border: 0.6pt solid #b9c2d3; background: var(--soft); border-radius: 3pt; padding: 0 3.5pt; font-weight: 600; font-size: 9.2pt; line-height: 1.45; color: var(--navy); }
+  table { width: 100%; border-collapse: collapse; margin: 1mm 0 4mm; font-size: 9pt; line-height: 1.4; }
+  thead { display: table-header-group; }
+  th { background: var(--navy); color: #fff; text-align: left; padding: 1.8mm 2.2mm; font-weight: 600; }
+  td { border: 0.6pt solid var(--line); padding: 1.6mm 2.2mm; vertical-align: top; }
+  tr { break-inside: avoid; }
+  tbody tr:nth-child(even) td { background: #f8f9fc; }
+  td.c, th.c { text-align: center; }
+  .note, .warn, .tip { border-left: 3pt solid; border-radius: 3pt; padding: 2.5mm 3.5mm; margin: 2mm 0 4mm; font-size: 9.4pt; break-inside: avoid; }
+  .note { border-color: #2563eb; background: #eef4ff; }
+  .tip { border-color: #0f766e; background: #ecfbf7; }
+  .warn { border-color: #b45309; background: #fff6e8; }
+  figure { margin: 3mm 0 5mm; text-align: center; break-inside: avoid; }
+  figure img { display: inline-block; max-width: 100%; max-height: 112mm; border: 0.8pt solid #c4ccda; border-radius: 4pt; }
+  figure.small img { max-height: 80mm; }
+  figure.tall img { max-height: 150mm; }
+  figcaption { font-size: 8.4pt; color: var(--muted); margin-top: 1.5mm; }
+  figcaption::before { content: attr(data-n) " "; font-weight: 700; color: var(--navy); }
+  .ph { background: #fff1a8; color: #4a3b00; padding: 0 2pt; border-radius: 2pt; }
+
+  /* Cover */
+  .cover { page: cover; height: 297mm; display: flex; flex-direction: column; background: var(--navy); color: #fff; padding: 26mm 20mm 18mm; }
+  .cover img { width: 62mm; border-radius: 8pt; align-self: flex-start; }
+  .cover .kicker { margin-top: 24mm; letter-spacing: 3pt; text-transform: uppercase; color: var(--gold); font-weight: 700; font-size: 10pt; }
+  .cover .title { font-size: 40pt; font-weight: 700; line-height: 1.1; margin: 3mm 0 5mm; }
+  .cover .app { font-size: 16pt; color: #dbe3f4; max-width: 150mm; }
+  .cover .rule { width: 40mm; height: 3pt; background: var(--gold); margin: 9mm 0; }
+  .cover table { width: 150mm; font-size: 10.5pt; margin-top: auto; }
+  .cover td, .cover tbody tr:nth-child(even) td { border: 0; border-bottom: 0.6pt solid #33466e; background: transparent; padding: 2.6mm 0; }
+  .cover td:first-child { width: 48mm; color: #aab7d4; }
+  .cover .conf { font-size: 8.5pt; color: #aab7d4; margin-top: 9mm; }
+  .cover .ph { background: #fff1a8; }
+
+  /* Front matter */
+  h1.front { font-size: 17pt; }
+  #toc ol { list-style: none; padding: 0; margin: 0; }
+  #toc a { display: flex; align-items: baseline; gap: 2mm; color: inherit; text-decoration: none; }
+  #toc a .dots { flex: 1; border-bottom: 0.6pt dotted #cdd3df; transform: translateY(-1mm); }
+  #toc li.l1 { font-weight: 700; color: var(--navy); font-size: 10.6pt; margin-top: 2.2mm; break-after: avoid; }
+  #toc li.l2 { padding-left: 7mm; font-size: 8.8pt; margin: 0; line-height: 1.32; }
+  .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 3mm; margin: 2mm 0 4mm; }
+  .card { border: 0.6pt solid var(--line); border-top: 2.5pt solid var(--gold); border-radius: 4pt; padding: 2.5mm 3.5mm; font-size: 9.3pt; break-inside: avoid; }
+  .card strong { display: block; font-size: 10.2pt; margin-bottom: 0.8mm; }
+  .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 1.5mm; margin: 2mm 0 4mm; break-inside: avoid; }
+  .flow span { border: 0.8pt solid var(--navy); border-radius: 20pt; padding: 0.8mm 3mm; font-size: 8.8pt; font-weight: 600; color: var(--navy); }
+  .flow i { color: var(--gold); font-style: normal; font-weight: 700; }
+</style>
+</head>
+<body>
+
+<section class="cover">
+  <img src="images/logo.png" alt="Logo">
+  <div class="kicker">User Manual</div>
+  <div class="title">User Manual</div>
+  <div class="app">{{applicationName}}<br>A step-by-step guide for administrators, counsellors, students and parents</div>
+  <div class="rule"></div>
+  <table>
+    <tr><td>Application name</td><td>{{applicationName}}</td></tr>
+    <tr><td>Version</td><td>{{version}}</td></tr>
+    <tr><td>Delivery date</td><td>{{deliveryDate}}</td></tr>
+    <tr><td>Prepared for (client)</td><td>{{clientName}}</td></tr>
+    <tr><td>Prepared by</td><td>{{preparedBy}}</td></tr>
+  </table>
+  <div class="conf">This manual is for the client named above and its authorised users.</div>
+</section>
+
+<h1 class="front">Document information</h1>
+<h3>Client details</h3>
+<table>
+  <tr><td style="width:55mm">Client / organisation name</td><td>{{clientName}}</td></tr>
+  <tr><td>Client contact person</td><td>{{clientContact}}</td></tr>
+  <tr><td>Client email</td><td>{{clientEmail}}</td></tr>
+  <tr><td>Client phone</td><td>{{clientPhone}}</td></tr>
+  <tr><td>Client address</td><td>{{clientAddress}}</td></tr>
+  <tr><td>Website address of your system</td><td>{{websiteAddress}}</td></tr>
+</table>
+<h3>Delivery details</h3>
+<table>
+  <tr><td style="width:55mm">Application name</td><td>{{applicationName}}</td></tr>
+  <tr><td>Version</td><td>{{version}}</td></tr>
+  <tr><td>Delivery date</td><td>{{deliveryDate}}</td></tr>
+  <tr><td>Delivered by</td><td>{{preparedBy}}</td></tr>
+</table>
+<h3>Handover acknowledgement</h3>
+<table>
+  <thead><tr><th style="width:55mm"></th><th>Delivered by</th><th>Received by (client)</th></tr></thead>
+  <tbody>
+    <tr><td>Name</td><td></td><td></td></tr>
+    <tr><td style="height:16mm">Signature</td><td></td><td></td></tr>
+    <tr><td>Date</td><td></td><td></td></tr>
+  </tbody>
+</table>
+<div class="note"><b>About the pictures in this manual.</b> Every screenshot was taken from the application using <b>made-up sample data</b>. The people, colleges named “Sample …”, amounts and reference numbers are examples only. Your screens will show your own records. Small differences in layout are normal on phones and smaller screens.</div>
+
+<section id="toc"><h1 class="front">Table of contents</h1><ol></ol></section>
+
+<!-- 1 -->
+<h1>1. About the application</h1>
+<h2>1.1 What it is for</h2>
+<p>{{applicationName}} is a web-based system for an education consultancy. It helps students and parents find colleges and courses, and helps your team guide each student from the first enquiry to a confirmed admission. In the screens, the service is called <b>“Udaan”</b>.</p>
+<p>It has two parts that work together:</p>
+<ul>
+  <li><b>The public website</b>, which anyone can visit to explore colleges, courses and scholarships, or to ask for a callback.</li>
+  <li><b>Private workspaces</b>, which open after sign-in. Students, counsellors and administrators each see their own workspace.</li>
+</ul>
+<h2>1.2 Key features</h2>
+<div class="cards">
+  <div class="card"><strong>College and course search</strong>Search colleges across India, browse courses, save favourites and compare 2 to 4 colleges side by side.</div>
+  <div class="card"><strong>Enquiry management</strong>Callback requests from the website and full admission enquiries, with status, follow-up dates, notes and a history.</div>
+  <div class="card"><strong>Student management</strong>Student sign-up with email verification, profiles, academic details and document requests.</div>
+  <div class="card"><strong>Counselling appointments</strong>Book phone, video or office sessions. Students can confirm, ask for another time or cancel.</div>
+  <div class="card"><strong>Admissions tracking</strong>Record college applications and offers. “Admitted” is set only with proof.</div>
+  <div class="card"><strong>Scholarships</strong>Publish scholarships, receive applications and record decisions.</div>
+  <div class="card"><strong>Payments</strong>Ask students to pay your consultancy service charge (online payment through Razorpay, once switched on).</div>
+  <div class="card"><strong>Reports</strong>Dashboards, charts, counsellor performance and downloads that open in Excel.</div>
+  <div class="card"><strong>Website and communication</strong>Contact details, website pages, announcements, feedback and email delivery status.</div>
+  <div class="card"><strong>Security and privacy</strong>Role-based access, two-step sign-in for administrators, activity log and personal data requests.</div>
+</div>
+<h2>1.3 How an admission moves through the system</h2>
+<div class="flow"><span>Student enquires</span><i>→</i><span>Counsellor assigned</span><i>→</i><span>Contact and counselling</span><i>→</i><span>Documents</span><i>→</i><span>College application</span><i>→</i><span>Offer received</span><i>→</i><span>Admission confirmed</span></div>
+<h2>1.4 What you need</h2>
+<ul>
+  <li>A computer, tablet or phone with an internet connection.</li>
+  <li>An up-to-date web browser such as Google Chrome, Microsoft Edge, Mozilla Firefox or Safari.</li>
+  <li>The website address of your system: {{websiteAddress}}</li>
+  <li>An email address that you can open. It is needed to create an account and to reset a password.</li>
+  <li>For two-step sign-in (administrators): an authenticator app on your phone.</li>
+</ul>
+<h3>How to read this manual</h3>
+<p>Words shown like <span class="ui">Save</span> are buttons, menu items or field names that you will see on the screen. Numbered circles are steps to follow in order.</p>
+<table>
+  <thead><tr><th>If you are…</th><th>Read these chapters</th></tr></thead>
+  <tbody>
+    <tr><td>A student or parent</td><td>2, 3, 4, 5, 13, 14</td></tr>
+    <tr><td>A counsellor</td><td>2, 3, 4, 7, 13, 14</td></tr>
+    <tr><td>An administrator</td><td>All chapters</td></tr>
+  </tbody>
+</table>
+
+<!-- 2 -->
+<h1>2. User roles and permissions</h1>
+<h2>2.1 The roles</h2>
+<table>
+  <thead><tr><th style="width:32mm">Role</th><th>Who it is for</th><th>What they can do</th></tr></thead>
+  <tbody>
+    <tr><td><b>Visitor</b><br>(not signed in)</td><td>Anyone on the website</td><td>Search colleges, courses and scholarships, compare colleges, ask for a callback, create an account.</td></tr>
+    <tr><td><b>Student</b></td><td>Students (parents may help them)</td><td>Manage own profile, send enquiries, upload documents, handle appointments, see applications and payments, apply for scholarships, send feedback.</td></tr>
+    <tr><td><b>Counsellor</b></td><td>Your counselling staff</td><td>See <b>only the enquiries and callback requests assigned to them</b>, record calls and notes, message students, change counselling status, set follow-ups, add a phone or walk-in enquiry.</td></tr>
+    <tr><td><b>Administrator</b></td><td>Owners and office managers</td><td>Run the whole system, within the permissions given to that person.</td></tr>
+  </tbody>
+</table>
+<h2>2.2 Administrator permissions</h2>
+<p>Each administrator is given only the permissions they need. A menu item or button is hidden or refused if the permission is missing.</p>
+<table>
+  <thead><tr><th style="width:74mm">Permission (as shown on screen)</th><th>What it allows</th></tr></thead>
+  <tbody>
+    <tr><td>View students</td><td>Dashboards and the student list.</td></tr>
+    <tr><td>Edit students</td><td>Changes to student records where the system allows it.</td></tr>
+    <tr><td>Manage administrators</td><td>Counsellors, administrators, permissions and invitation codes.</td></tr>
+    <tr><td>View email notifications</td><td>See which emails were sent or failed.</td></tr>
+    <tr><td>View audit log</td><td>See the history of important actions.</td></tr>
+    <tr><td>Manage colleges and courses</td><td>Add and edit colleges, courses, locations and featured colleges.</td></tr>
+    <tr><td>Manage college fees</td><td>Create, publish and archive fee records.</td></tr>
+    <tr><td>Manage enquiries, applications and appointments</td><td>The daily enquiry work, college applications and counselling sessions.</td></tr>
+    <tr><td>Confirm admissions (with evidence)</td><td>Mark a student as admitted after checking proof.</td></tr>
+    <tr><td>Manage scholarships</td><td>Add, edit, publish and archive scholarships; review applications.</td></tr>
+    <tr><td>Approve scholarships</td><td>Approve or reject scholarship applications.</td></tr>
+    <tr><td>View reports and export data</td><td>Reports and file downloads.</td></tr>
+    <tr><td>Manage feedback and testimonials</td><td>Reply to feedback and approve testimonials.</td></tr>
+    <tr><td>Handle personal data requests (incl. deletion)</td><td>Correct or remove a person’s data.</td></tr>
+    <tr><td>Edit website pages and send announcements</td><td>Website text and announcements.</td></tr>
+    <tr><td>Request and track payments</td><td>Send and cancel payment requests.</td></tr>
+    <tr><td>Manage site settings and email templates</td><td>Contact information and organisation details.</td></tr>
+  </tbody>
+</table>
+<div class="note">Nobody can change their <b>own</b> permissions. Another administrator with <span class="ui">Manage administrators</span> must do it.</div>
+<h2>2.3 Quick comparison</h2>
+<table>
+  <thead><tr><th>Task</th><th class="c">Visitor</th><th class="c">Student</th><th class="c">Counsellor</th><th class="c">Administrator*</th></tr></thead>
+  <tbody>
+    <tr><td>Search colleges, courses, scholarships</td><td class="c">✔</td><td class="c">✔</td><td class="c">✔</td><td class="c">✔</td></tr>
+    <tr><td>Request a callback</td><td class="c">✔</td><td class="c">✔</td><td class="c">Adds for others</td><td class="c">Manages</td></tr>
+    <tr><td>Send an admission enquiry</td><td class="c">–</td><td class="c">✔</td><td class="c">–</td><td class="c">–</td></tr>
+    <tr><td>Work on enquiries</td><td class="c">–</td><td class="c">Own only</td><td class="c">Assigned only</td><td class="c">✔</td></tr>
+    <tr><td>Assign counsellors</td><td class="c">–</td><td class="c">–</td><td class="c">–</td><td class="c">✔</td></tr>
+    <tr><td>Book counselling sessions</td><td class="c">–</td><td class="c">Can ask</td><td class="c">–</td><td class="c">✔</td></tr>
+    <tr><td>Confirm an admission</td><td class="c">–</td><td class="c">–</td><td class="c">–</td><td class="c">✔</td></tr>
+    <tr><td>Colleges, courses, fees, scholarships</td><td class="c">View</td><td class="c">View</td><td class="c">View</td><td class="c">Manage</td></tr>
+    <tr><td>Request payments</td><td class="c">–</td><td class="c">Pays</td><td class="c">–</td><td class="c">✔</td></tr>
+    <tr><td>Reports and downloads</td><td class="c">–</td><td class="c">–</td><td class="c">Own summary</td><td class="c">✔</td></tr>
+  </tbody>
+</table>
+<p style="font-size:8.6pt">* An administrator can do these only with the matching permission.</p>
+
+<!-- 3 -->
+<h1>3. Signing in and signing out</h1>
+<h2>3.1 Create a student account</h2>
+<ol class="steps">
+  <li>Open your website and choose to create an account (from the menu or the sign-in page).</li>
+  <li>Under <span class="ui">I am a</span>, choose <span class="ui">Student</span>.</li>
+  <li>Enter your <span class="ui">Full name</span>, <span class="ui">Email</span>, <span class="ui">Mobile number</span> and <span class="ui">Password</span>.</li>
+  <li>Tick the box to agree to the Terms of Service and Privacy Policy.</li>
+  <li>Click <span class="ui">Create account</span>.</li>
+</ol>
+<div class="note"><b>Password rules:</b> at least 10 characters, with at least one letter and one number. Do not use a common password or your email address.</div>
+<figure class="tall"><img src="images/pub-register.jpg" alt="Create account page"><figcaption>Creating an account</figcaption></figure>
+<h2>3.2 Verify your email</h2>
+<ol class="steps">
+  <li>Open your email inbox and find the message with a <b>6-digit code</b>. Check the Spam or Junk folder too.</li>
+  <li>Type the code in <span class="ui">Verification code</span> and click <span class="ui">Verify and continue</span>.</li>
+  <li>No email? Click <span class="ui">Resend code</span>. You can ask again after one minute (up to 5 times an hour).</li>
+</ol>
+<p>The code works for 10 minutes. After 5 wrong tries, ask for a new code.</p>
+<figure class="small"><img src="images/pub-verify.jpg" alt="Verify email page"><figcaption>Email verification</figcaption></figure>
+<h2>3.3 Accounts for counsellors and administrators</h2>
+<p>Staff accounts cannot be opened freely, and <b>counsellors cannot sign themselves up</b>:</p>
+<ul>
+  <li><b>Counsellors:</b> an administrator creates your account and gives you a temporary password (valid 72 hours). You also receive an email link to choose a password. At your first sign-in you must replace the temporary password with your own before the dashboard opens.</li>
+  <li><b>Administrators:</b> on the create-account page choose <span class="ui">Admin</span> and enter the invitation code an administrator gave you. A code normally works once and for 7 days.</li>
+  <li><b>Forgot your password?</b> Use <span class="ui">Forgot password?</span> on the sign-in page. The reset link works once, for 30 minutes, and signs you out everywhere.</li>
+</ul>
+<p>The very first administrator account is created by the team that installs your system.</p>
+<h2>3.4 Sign in (log in)</h2>
+<ol class="steps">
+  <li>Open your website and go to the <span class="ui">Sign in</span> page.</li>
+  <li>Enter your <span class="ui">Email</span> and <span class="ui">Password</span>.</li>
+  <li>Click <span class="ui">Sign in</span>.</li>
+  <li>If two-step sign-in is on, enter the 6-digit code from your authenticator app, or one of your recovery codes.</li>
+</ol>
+<p>The system opens the right workspace for your role automatically.</p>
+<figure class="small"><img src="images/pub-login.jpg" alt="Sign in page"><figcaption>The sign-in page</figcaption></figure>
+<p>If the email or password is wrong, a message appears. After <b>10 wrong tries</b> the account is locked for <b>15 minutes</b>.</p>
+<figure class="small"><img src="images/pub-login-error.jpg" alt="Sign in error"><figcaption>Message shown for a wrong email or password</figcaption></figure>
+<h2>3.5 Forgot your password</h2>
+<ol class="steps">
+  <li>On the sign-in page click <span class="ui">Forgot password?</span></li>
+  <li>Enter your email and click <span class="ui">Send reset link</span>.</li>
+  <li>Open the email and click the link within <b>30 minutes</b>.</li>
+  <li>Choose a new password, then sign in with it.</li>
+</ol>
+<figure class="small"><img src="images/pub-forgot.jpg" alt="Forgot password page"><figcaption>Asking for a password reset link</figcaption></figure>
+<h2>3.6 Sign out (log out)</h2>
+<table>
+  <thead><tr><th style="width:35mm">Role</th><th>Where to sign out</th></tr></thead>
+  <tbody>
+    <tr><td>Student</td><td><span class="ui">Sign out</span> at the bottom of the left menu.</td></tr>
+    <tr><td>Administrator</td><td>The sign-out arrow icon at the bottom of the left menu, or open <span class="ui">Admin</span> at the top right and choose <span class="ui">Sign out</span>.</td></tr>
+    <tr><td>Counsellor</td><td>Open your initial (round picture) at the top right and choose <span class="ui">Sign out</span>.</td></tr>
+  </tbody>
+</table>
+<p>To sign out from every phone and computer at once, open <span class="ui">Settings</span> (students: /student/settings) and click <span class="ui">Sign out of all devices</span>.</p>
+<div class="tip">You stay signed in for up to 7 days after your last visit, and never longer than 30 days. <b>Always sign out on a shared computer.</b></div>
+<h2>3.7 Change your password</h2>
+<ol class="steps">
+  <li>Open <span class="ui">Settings</span> in your workspace (students: /student/settings).</li>
+  <li>Enter your <span class="ui">Current password</span> and a <span class="ui">New password</span>.</li>
+  <li>Click <span class="ui">Change password</span>.</li>
+</ol>
+<h2>3.8 Two-step sign-in (administrators)</h2>
+<p>Two-step sign-in adds a code from your phone to your password. It is strongly recommended.</p>
+<ol class="steps">
+  <li>Install an authenticator app (for example Google Authenticator or Microsoft Authenticator).</li>
+  <li>Open <span class="ui">Settings</span> and click <span class="ui">Set up two-step sign-in</span>.</li>
+  <li>In the app, add an account using the key shown on the screen (on a phone you can also open the link shown).</li>
+  <li>Enter the 6-digit code from the app and click <span class="ui">Turn on</span>.</li>
+  <li>Save the <b>8 recovery codes</b> in a safe place. They are shown only once. Use one if you lose your phone.</li>
+</ol>
+<figure><img src="images/adm-settings.jpg" alt="Account settings"><figcaption>Administrator account settings</figcaption></figure>
+
+<!-- 4 -->
+<h1>4. Dashboard and navigation</h1>
+<h2>4.1 The public website</h2>
+<p>The home page and top menu lead to <span class="ui">Find colleges</span>, <span class="ui">Explore courses</span>, <span class="ui">Scholarships</span> and sign-in. On a phone, tap the menu button to open the menu.</p>
+<figure><img src="images/pub-home.jpg" alt="Home page"><figcaption>The public home page</figcaption></figure>
+<h2>4.2 Student dashboard</h2>
+<figure class="tall"><img src="images/stu-dashboard.jpg" alt="Student dashboard"><figcaption>Student dashboard</figcaption></figure>
+<table>
+  <thead><tr><th style="width:48mm">Part of the screen</th><th>What it shows</th></tr></thead>
+  <tbody>
+    <tr><td>Top boxes</td><td>Active enquiry, applications, documents uploaded and how complete your profile is.</td></tr>
+    <tr><td>Admission progress</td><td>The stage you have reached: Submitted, Contacted, Counselling, Documents, Admitted.</td></tr>
+    <tr><td>Applications &amp; enquiries</td><td>Your current items. <span class="ui">Track</span> opens the details.</td></tr>
+    <tr><td>Notifications</td><td>The latest updates. The number at the top shows how many are new.</td></tr>
+    <tr><td>Top search box</td><td>Search colleges, courses or cities.</td></tr>
+  </tbody>
+</table>
+<h3>Student menu</h3>
+<table>
+  <thead><tr><th style="width:48mm">Menu item</th><th>Use it to…</th></tr></thead>
+  <tbody>
+    <tr><td>Dashboard</td><td>See your overview.</td></tr>
+    <tr><td>College search / Explore courses</td><td>Find colleges and courses.</td></tr>
+    <tr><td>My applications</td><td>See college applications your counsellor is handling.</td></tr>
+    <tr><td>My enquiries</td><td>Open your enquiries, upload documents and send messages.</td></tr>
+    <tr><td>Admission tracker</td><td>Jump to your admission progress on the dashboard.</td></tr>
+    <tr><td>Documents</td><td>Open a WhatsApp chat with the consultancy (when a WhatsApp number is set up).</td></tr>
+    <tr><td>Notifications</td><td>Read updates and announcements.</td></tr>
+    <tr><td>My profile</td><td>Edit your personal and academic details.</td></tr>
+  </tbody>
+</table>
+<h3>Student pages that are not in the left menu</h3>
+<p>Type the address after your website address, or use the link shown. Bookmark the pages you use often.</p>
+<table>
+  <thead><tr><th style="width:42mm">Page</th><th style="width:52mm">Address</th><th>Other way to open it</th></tr></thead>
+  <tbody>
+    <tr><td>My appointments</td><td>/student/appointments</td><td>Link in appointment emails; sessions also appear on the enquiry page</td></tr>
+    <tr><td>Payments</td><td>/student/payments</td><td>Link in the payment request email</td></tr>
+    <tr><td>My selected colleges</td><td>/student/shortlist</td><td>Type the address</td></tr>
+    <tr><td>My comparisons</td><td>/student/comparisons</td><td>Link shown after saving a comparison</td></tr>
+    <tr><td>My scholarships</td><td>/student/scholarships</td><td>Links on the public Scholarships pages</td></tr>
+    <tr><td>Feedback and support</td><td>/student/feedback</td><td>Type the address</td></tr>
+    <tr><td>Account settings</td><td>/student/settings</td><td>On public pages such as College search: your picture at the top → <i>Account settings</i></td></tr>
+  </tbody>
+</table>
+<h2>4.3 Administrator dashboard</h2>
+<figure class="tall"><img src="images/adm-dashboard.jpg" alt="Admin dashboard"><figcaption>Administrator dashboard</figcaption></figure>
+<p>The dashboard shows key figures (students, published colleges, new enquiries and conversion rate), enquiries by week, the enquiry pipeline, <b>Your next steps</b> and <b>Quick access</b> links.</p>
+<h3>Administrator menu</h3>
+<table>
+  <thead><tr><th style="width:40mm">Group</th><th>Menu items</th></tr></thead>
+  <tbody>
+    <tr><td>Workspace</td><td>Dashboard, Detailed dashboard, Students, Enquiries, Counsellors</td></tr>
+    <tr><td>Admissions &amp; content</td><td>Colleges, Courses, Online UG &amp; PG, Scholarships, Scholarship applications, Admissions</td></tr>
+    <tr><td>Administration</td><td>Reports, Enquiry reports, Email notifications, Feedback, Data requests, Contact information, Settings</td></tr>
+  </tbody>
+</table>
+<h3>Top bar</h3>
+<ul>
+  <li><b>Search your workspace</b> (keyboard: <span class="ui">Ctrl</span> + <span class="ui">K</span>): type the name of a menu page and press Enter to jump to it.</li>
+  <li><b>Question mark:</b> opens Help and FAQs.</li>
+  <li><b>Bell:</b> opens new enquiries.</li>
+  <li><b>Admin menu:</b> account settings and sign out.</li>
+</ul>
+<h3>Pages that are not in the left menu</h3>
+<p>Open these from the link shown, or type the address after your website address (for example <i>yourwebsite.com</i>/admin/content). It helps to save them as browser bookmarks.</p>
+<table>
+  <thead><tr><th style="width:42mm">Page</th><th style="width:52mm">Address</th><th>Link on screen</th></tr></thead>
+  <tbody>
+    <tr><td>Administrators and invitation codes</td><td>/admin/team</td><td>Counsellors page → <i>Administrators</i></td></tr>
+    <tr><td>Counselling appointments</td><td>/admin/appointments</td><td>Detailed dashboard → <i>Appointments</i></td></tr>
+    <tr><td>Featured colleges</td><td>/admin/colleges/featured</td><td>Colleges page or Detailed dashboard</td></tr>
+    <tr><td>Payments</td><td>/admin/payments</td><td>Type the address</td></tr>
+    <tr><td>Website content and announcements</td><td>/admin/content</td><td>Type the address</td></tr>
+    <tr><td>Audit log</td><td>/admin/audit</td><td>Type the address</td></tr>
+    <tr><td>Locations</td><td>/admin/locations</td><td>Type the address</td></tr>
+    <tr><td>College data imports</td><td>/admin/college-data</td><td>Type the address</td></tr>
+  </tbody>
+</table>
+<h2>4.4 Detailed dashboard</h2>
+<p>Choose <span class="ui">Detailed dashboard</span> for full figures. The buttons at the top are shortcuts. Use <span class="ui">From</span>, <span class="ui">To</span>, course, college, state and status filters to narrow the figures.</p>
+<figure><img src="images/adm-insights.jpg" alt="Detailed dashboard"><figcaption>Detailed dashboard with shortcuts and filters</figcaption></figure>
+<h2>4.5 Counsellor dashboard</h2>
+<figure class="tall"><img src="images/cou-dashboard.jpg" alt="Counsellor dashboard"><figcaption>Counsellor dashboard</figcaption></figure>
+<table>
+  <thead><tr><th style="width:48mm">Part of the screen</th><th>What it shows or does</th></tr></thead>
+  <tbody>
+    <tr><td>Menu</td><td>Dashboard, My Enquiries, Browse Courses, Reports &amp; Analytics (the overview chart), Settings.</td></tr>
+    <tr><td>Summary cards</td><td>Total enquiries, callback requests, follow-ups today and converted students.</td></tr>
+    <tr><td>Today’s Tasks</td><td>Calls and follow-ups due. The ticks are saved only on the device you are using.</td></tr>
+    <tr><td>Follow-ups Calendar</td><td>Follow-up dates; click a day to see who is due.</td></tr>
+    <tr><td>Quick Actions</td><td>Call Student, WhatsApp, Send Email and Add Enquiry.</td></tr>
+  </tbody>
+</table>
+
+<!-- 5 -->
+<h1>5. Student guide</h1>
+<h2>5.1 Complete your profile</h2>
+<ol class="steps">
+  <li>Click <span class="ui">My profile</span>.</li>
+  <li>Fill in <b>Personal</b> details, then click <span class="ui">Continue</span>.</li>
+  <li>Fill in <b>Academic</b> details (qualification, marks, passing year, entrance exams).</li>
+  <li><b>Review</b> your details and save. Use <span class="ui">Back</span> to correct anything.</li>
+</ol>
+<figure class="small"><img src="images/stu-profile.jpg" alt="Student profile"><figcaption>My profile</figcaption></figure>
+<p>To change your profile later, open <span class="ui">My profile</span> again, edit and save.</p>
+<h2>5.2 Find colleges and courses</h2>
+<ol class="steps">
+  <li>Click <span class="ui">College search</span>.</li>
+  <li>Type a college name or place, and choose course, branch, state or city.</li>
+  <li>Click <span class="ui">Search colleges</span>. Use <span class="ui">Reset</span> to clear the filters.</li>
+  <li>Open a college to read its details. You can save it to your selected colleges.</li>
+</ol>
+<figure><img src="images/pub-colleges.jpg" alt="College search"><figcaption>College search</figcaption></figure>
+<p>On <span class="ui">Explore courses</span> you can filter by degree, mode of study, state, city, yearly fee limit and your qualification, and sort the results.</p>
+<figure><img src="images/pub-courses.jpg" alt="Browse courses"><figcaption>Browsing courses</figcaption></figure>
+<h2>5.3 Selected colleges and comparisons</h2>
+<ol class="steps">
+  <li>Save colleges you like. They appear in <b>My selected colleges</b>, which only you can see.</li>
+  <li>Click <span class="ui">+ Compare</span> next to 2 to 4 colleges, then <span class="ui">Compare</span>.</li>
+  <li>Save a comparison to find it again in <b>My comparisons</b>. Use <span class="ui">Open</span> to view it or <span class="ui">Delete</span> to remove it.</li>
+  <li>Use <span class="ui">Remove</span> to take a college off your list.</li>
+</ol>
+<figure class="small"><img src="images/stu-shortlist.jpg" alt="Selected colleges"><figcaption>My selected colleges</figcaption></figure>
+<figure class="small"><img src="images/stu-comparisons.jpg" alt="Saved comparisons"><figcaption>My comparisons</figcaption></figure>
+<h2>5.4 Send an admission enquiry</h2>
+<ol class="steps">
+  <li>Go to <span class="ui">My enquiries</span> and click <span class="ui">New enquiry</span>.</li>
+  <li>Your name, mobile and email are filled in from your account and cannot be changed here.</li>
+  <li>Enter qualification, passing year, marks, interested course, preferred country and intake, city and state.</li>
+  <li>Add a message if you wish.</li>
+  <li>Click <span class="ui">Submit enquiry</span>. You get a reference number such as ENQ-2026-000001.</li>
+</ol>
+<figure class="tall"><img src="images/stu-enquire.jpg" alt="Admission enquiry form"><figcaption>Admission enquiry form</figcaption></figure>
+<div class="note">You cannot open a second enquiry for the same course while one is still open.</div>
+<h2>5.5 Follow your enquiry</h2>
+<p>Open <span class="ui">My enquiries</span> and click your enquiry.</p>
+<figure class="small"><img src="images/stu-enquiries.jpg" alt="My enquiries list"><figcaption>List of your enquiries</figcaption></figure>
+<figure class="tall"><img src="images/stu-enquiry.jpg" alt="Enquiry details"><figcaption>Enquiry details: progress, documents, sessions and messages</figcaption></figure>
+<h3>Upload a document</h3>
+<ol class="steps">
+  <li>Under <b>Documents we need</b>, find the document.</li>
+  <li>Click <span class="ui">Upload</span> and choose the file.</li>
+  <li>Allowed files: <b>PDF, JPG or PNG, up to 5 MB each</b>. Only your counsellors can open them.</li>
+</ol>
+<h3>Send a message, ask for a call, or withdraw</h3>
+<ul>
+  <li>Type in <span class="ui">Message your counsellor</span> and click <span class="ui">Send message</span>.</li>
+  <li>Click <span class="ui">Request a callback or session</span> to ask your counsellor to contact you.</li>
+  <li>Click <span class="ui">Withdraw this enquiry</span> if you no longer want help with it. A finished enquiry cannot be restarted by you; send a new one if needed.</li>
+</ul>
+<h2>5.6 Appointments</h2>
+<p>Your counsellor books sessions for you. They appear on the enquiry page and on <b>My appointments</b>. Times are India time.</p>
+<ul>
+  <li><span class="ui">Confirm</span> to accept the time.</li>
+  <li><span class="ui">Ask for another time</span> if it does not suit you.</li>
+  <li><span class="ui">Cancel</span> if you will not attend.</li>
+  <li><span class="ui">Join link</span> opens the video call.</li>
+</ul>
+<figure class="small"><img src="images/stu-appointments.jpg" alt="My appointments"><figcaption>My appointments</figcaption></figure>
+<h2>5.7 Applications and admission</h2>
+<p><b>My applications</b> lists the college applications your counsellor is handling. An admission shows as confirmed only after the consultancy has checked the proof.</p>
+<figure class="small"><img src="images/stu-applications.jpg" alt="My applications"><figcaption>My applications</figcaption></figure>
+<h2>5.8 Payments</h2>
+<p>The <b>Payments</b> page shows requests for the consultancy’s service charge. <b>Official college fees are paid directly to the college.</b></p>
+<ol class="steps">
+  <li>Open the Payments page (/student/payments, or the link in the payment request email).</li>
+  <li>If online payment is on, click <span class="ui">Pay now</span> and complete the payment in the Razorpay window.</li>
+  <li>After payment, click <span class="ui">Receipt</span>, then <span class="ui">Print or save as PDF</span>.</li>
+</ol>
+<figure class="small"><img src="images/stu-payments.jpg" alt="Student payments"><figcaption>A payment request (here online payment is not yet switched on)</figcaption></figure>
+<h2>5.9 Scholarships</h2>
+<ol class="steps">
+  <li>Open the <span class="ui">Scholarships</span> page, or <b>My scholarships</b> (/student/scholarships).</li>
+  <li>Read the benefit, rules and deadline. The eligibility result is only a first guide, not a decision.</li>
+  <li>Apply for the scholarship and follow the status under <b>My applications</b>.</li>
+  <li>Use <span class="ui">Withdraw</span> if you no longer wish to apply.</li>
+</ol>
+<figure class="tall"><img src="images/stu-scholarships.jpg" alt="Student scholarships"><figcaption>My scholarships</figcaption></figure>
+<h2>5.10 Feedback and notifications</h2>
+<ol class="steps">
+  <li>Open the <b>Feedback and support</b> page (/student/feedback).</li>
+  <li>Choose a star rating, what it is about, and type your message.</li>
+  <li>Tick the publishing box only if you allow your comment to appear on the website with your first name.</li>
+  <li>Click <span class="ui">Send feedback</span>. Replies appear on the same page.</li>
+</ol>
+<figure class="small"><img src="images/stu-feedback.jpg" alt="Feedback page"><figcaption>Feedback and support</figcaption></figure>
+<figure class="small"><img src="images/stu-notifications.jpg" alt="Notifications"><figcaption>Notifications and announcements</figcaption></figure>
+<h2>5.11 Settings and your personal data</h2>
+<p>In <b>Account settings</b> (/student/settings) you can add a profile photo (JPG, PNG or WebP, up to 2 MB), change your password, sign out of all devices, and under <b>Your personal data</b> ask for a correction or deletion. The team handles these requests.</p>
+<figure><img src="images/stu-settings.jpg" alt="Student settings"><figcaption>Student account settings</figcaption></figure>
+<h2>5.12 Ask for a callback without an account</h2>
+<ol class="steps">
+  <li>On the home page, go to the callback form (<span class="ui">Request a callback</span>).</li>
+  <li>Choose <span class="ui">Student</span> or <span class="ui">Parent / guardian</span>.</li>
+  <li>Enter your name, 10-digit mobile number, current education and interest.</li>
+  <li>Tick the consent box and click <span class="ui">Request a callback</span>.</li>
+</ol>
+<figure><img src="images/pub-callback.jpg" alt="Callback form"><figcaption>Website callback form</figcaption></figure>
+
+<!-- 6 -->
+<h1>6. Students and enquiries (administrator)</h1>
+<h2>6.1 Student list</h2>
+<ol class="steps">
+  <li>Click <span class="ui">Students</span>.</li>
+  <li>Search by name, email or mobile, and click <span class="ui">Search</span>.</li>
+  <li>Filter by email status (All, Verified, Not verified) and sort by newest, oldest or name.</li>
+</ol>
+<figure class="small"><img src="images/adm-students.jpg" alt="Students list"><figcaption>Student list</figcaption></figure>
+<div class="note">The student list is for viewing. Students create their own accounts and edit their own profiles. A correction of name or mobile, or removal of a student’s data, is done through <span class="ui">Data requests</span> (see 11.3).</div>
+<h2>6.2 Website callback requests</h2>
+<p>At the top of <span class="ui">Enquiries</span> are requests from the website callback form.</p>
+<ol class="steps">
+  <li>Use <span class="ui">New</span>, <span class="ui">Contacted</span>, <span class="ui">Closed</span> or <span class="ui">All</span>.</li>
+  <li>Use <span class="ui">Call</span>, <span class="ui">WhatsApp</span> or <span class="ui">Copy</span> to reach the person.</li>
+  <li>Choose <span class="ui">Assigned to</span>, update <span class="ui">Status</span>, add a note and click <span class="ui">Save</span>.</li>
+</ol>
+<h2>6.3 Find and open an enquiry</h2>
+<figure class="tall"><img src="images/adm-enquiries.jpg" alt="Enquiries list"><figcaption>Callback requests and the enquiry list</figcaption></figure>
+<ol class="steps">
+  <li>Choose a tab: All, New enquiries, Today’s calls, Overdue follow-ups, Callback requests or Confirmed admissions.</li>
+  <li>Search by reference, name, email or mobile, or use the filters and sorting.</li>
+  <li>Click an enquiry to open it.</li>
+  <li>To download the list, click <span class="ui">Export CSV</span> (needs the reports permission; up to 5,000 rows).</li>
+</ol>
+<div class="note">A new enquiry is created by the student (section 5.4), or from a phone or walk-in contact added by a counsellor as a callback request (section 7.4). Enquiries are <b>never deleted</b>; close them instead, so the history stays.</div>
+<h2>6.4 The enquiry record</h2>
+<figure class="tall"><img src="images/adm-enquiry.jpg" alt="Enquiry record"><figcaption>An enquiry: student, wishes, status, counsellor and notes</figcaption></figure>
+<h3>Assign a counsellor and set a follow-up</h3>
+<ol class="steps">
+  <li>In <b>Counsellor and follow-up</b>, choose the <span class="ui">Assigned counsellor</span>.</li>
+  <li>Set <span class="ui">Follow up on (India time)</span>.</li>
+  <li>Click <span class="ui">Save</span>.</li>
+</ol>
+<h3>Add notes, calls and messages</h3>
+<table>
+  <thead><tr><th style="width:42mm">Option in “Add to the record”</th><th>Use</th><th style="width:38mm">Student sees it?</th></tr></thead>
+  <tbody>
+    <tr><td>Internal note</td><td>Private note for your team.</td><td>No</td></tr>
+    <tr><td>Contact attempt</td><td>Record a call or message and its result.</td><td>No</td></tr>
+    <tr><td>Message student</td><td>Send a message to the student.</td><td>Yes</td></tr>
+  </tbody>
+</table>
+<h3>Change the status</h3>
+<ol class="steps">
+  <li>In <b>Status</b>, open <span class="ui">Move to</span> and choose the next status.</li>
+  <li>Type a reason if asked, and a message for the student if you wish.</li>
+  <li>Save the change. The page shows what the student will see.</li>
+</ol>
+<p>The full list of statuses and rules is in section 6.8.</p>
+<h2>6.5 Documents, payment request and history</h2>
+<figure class="tall"><img src="images/adm-enquiry-lower.jpg" alt="Appointments, documents and payment"><figcaption>Counselling appointments, documents, payment request and timeline</figcaption></figure>
+<h3>Request documents</h3>
+<ol class="steps">
+  <li>Under <b>Documents</b>, type the document names separated by commas.</li>
+  <li>Add a note for the student if needed and click <span class="ui">Request</span>.</li>
+  <li>Change each document to <i>Requested</i>, <i>Received</i> or <i>Waived</i> as you check it.</li>
+  <li>Click <span class="ui">Send reminder</span> if documents are still missing.</li>
+</ol>
+<h3>Read the timeline</h3>
+<p>The <b>Timeline</b> keeps every action. Each entry is marked <i>Internal</i> or <i>Visible to student</i>.</p>
+<figure class="small"><img src="images/adm-enquiry-bottom.jpg" alt="Timeline"><figcaption>Timeline of one enquiry</figcaption></figure>
+<h2>6.6 Counselling appointments</h2>
+<h3>Book a session</h3>
+<ol class="steps">
+  <li>Open the enquiry and go to <b>Counselling appointments</b>.</li>
+  <li>Choose date and time (India time), length (15 to 90 minutes) and mode: phone call, video call or office.</li>
+  <li>Add a meeting link (starting with https://) or office address, and an agenda. The student sees the agenda.</li>
+  <li>Click <span class="ui">Book session</span>. The student is notified by email when email is set up.</li>
+</ol>
+<div class="warn"><b>If you see “Choose a counsellor from the list”:</b> this happens when the enquiry is assigned to a person with the Counsellor role. Set <span class="ui">Assigned counsellor</span> to <i>Unassigned</i> and click <span class="ui">Save</span>, book the session (it is then booked in your own name), and assign the counsellor again.</div>
+<h3>View, change or cancel a session</h3>
+<table>
+  <thead><tr><th style="width:30mm">Button</th><th>What it does</th></tr></thead>
+  <tbody>
+    <tr><td>Done</td><td>Marks the session completed and lets you add private notes.</td></tr>
+    <tr><td>Move</td><td>Changes date and time. Type it in the format shown, for example 2026-11-05T16:30. The student must confirm again.</td></tr>
+    <tr><td>Cancel</td><td>Cancels the session. The reason you type is shown to the student.</td></tr>
+  </tbody>
+</table>
+<p>The <b>Counselling appointments</b> page (/admin/appointments) lists sessions. Choose whose sessions to show and whether to show only upcoming ones. One person cannot have two sessions at the same time.</p>
+<figure class="small"><img src="images/adm-appointments.jpg" alt="Appointments list"><figcaption>Counselling appointments</figcaption></figure>
+<h2>6.7 College applications and admissions</h2>
+<ol class="steps">
+  <li>Open the enquiry and go to <b>College applications</b>.</li>
+  <li>Choose the college and course, add the college’s application number if you have it, choose <i>Planned</i> or <i>Submitted</i>, and click <span class="ui">Record application</span>.</li>
+  <li>Update the status of the application as the college responds.</li>
+  <li>When there is an offer, click <span class="ui">Confirm admission…</span>.</li>
+  <li>Choose the proof (offer letter, admission fee receipt, college portal confirmation or other), enter its reference number and click <span class="ui">Confirm admission</span>.</li>
+</ol>
+<div class="warn">Confirming an admission needs the <b>Confirm admissions</b> permission. Check the proof carefully first.</div>
+<p>The <span class="ui">Admissions</span> menu lists all college applications.</p>
+<figure class="small"><img src="images/adm-admissions.jpg" alt="Admissions list"><figcaption>Admissions list</figcaption></figure>
+<h2>6.8 Enquiry statuses and rules</h2>
+<table>
+  <thead><tr><th style="width:62mm">What the student sees</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td>Received · We will call you soon</td><td>New enquiry, waiting for first contact.</td></tr>
+    <tr><td>In touch with you · Exploring your options</td><td>Contact made; student is interested.</td></tr>
+    <tr><td>Checking your eligibility</td><td>Marks and criteria are being checked.</td></tr>
+    <tr><td>Counselling scheduled · Counselling completed</td><td>Session booked or held.</td></tr>
+    <tr><td>Documents needed</td><td>Documents are awaited.</td></tr>
+    <tr><td>Application in progress · Application submitted</td><td>College application being prepared or sent.</td></tr>
+    <tr><td>Offer received</td><td>The college has made an offer.</td></tr>
+    <tr><td>Admission confirmed</td><td>Admission verified with proof.</td></tr>
+    <tr><td>On hold · Closed at your request · Not successful · Withdrawn · Closed</td><td>Paused or ended.</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li>A <b>reason</b> is needed to pause, end, reopen or move an enquiry backwards.</li>
+  <li><b>Application submitted</b> needs a recorded, submitted college application.</li>
+  <li><b>Offer received</b> needs a recorded offer.</li>
+  <li><b>Admitted</b> is set only by confirming an application with proof. After that it can only be closed.</li>
+  <li>Ended enquiries can be reopened as <i>Contacted</i>.</li>
+</ul>
+
+<!-- 7 -->
+<h1>7. Counsellor guide</h1>
+<h2>7.1 My Enquiries</h2>
+<figure class="tall"><img src="images/cou-enquiries.jpg" alt="Counsellor enquiries"><figcaption>Callback requests and your assigned enquiries</figcaption></figure>
+<ol class="steps">
+  <li>Click <span class="ui">My Enquiries</span>.</li>
+  <li>For callback requests: call or message the person, change <span class="ui">Status</span>, add a note and click <span class="ui">Save</span>.</li>
+  <li>Use the tabs All Enquiries, Callback Requests, Follow-ups, Overdue and Converted, or search and filter.</li>
+  <li>Click a student to open the enquiry.</li>
+</ol>
+<h2>7.2 Work on an enquiry</h2>
+<figure class="tall"><img src="images/cou-enquiry.jpg" alt="Counsellor enquiry record"><figcaption>Counsellor view of an enquiry</figcaption></figure>
+<h3>Record your work</h3>
+<ol class="steps">
+  <li>Choose <span class="ui">Call outcome</span>, <span class="ui">Counselling note</span> or <span class="ui">Message student</span>.</li>
+  <li>Fill in the details. Notes marked “team only” are not shown to the student.</li>
+  <li>Save, for example with <span class="ui">Record outcome</span>.</li>
+</ol>
+<h3>Update status and follow-up</h3>
+<ol class="steps">
+  <li>In <b>Counselling status</b>, choose <span class="ui">Move to</span> and add a message for the student if you wish.</li>
+  <li>In <b>Next follow-up</b>, set the date and time and click <span class="ui">Save</span>.</li>
+</ol>
+<h2>7.3 Eligibility and recommendations</h2>
+<p>The system compares the student’s marks with each college’s stated criteria. Tick the suitable courses and click <span class="ui">Recommend selected courses</span>. This is a guide only and never guarantees admission.</p>
+<h2>7.4 Add a phone or walk-in enquiry</h2>
+<ol class="steps">
+  <li>On the dashboard, click <span class="ui">Add Enquiry</span>.</li>
+  <li>Choose Student or Parent / guardian.</li>
+  <li>Enter name, mobile number, current education and interest.</li>
+  <li>Tick the box only if the person <b>agreed to be contacted</b>.</li>
+  <li>Click <span class="ui">Add enquiry</span>. It goes to the enquiry team to be assigned.</li>
+</ol>
+<figure><img src="images/cou-add.jpg" alt="Add enquiry window"><figcaption>Adding a phone or walk-in enquiry</figcaption></figure>
+
+<!-- 8 -->
+<h1>8. Colleges and courses (administrator)</h1>
+<h2>8.1 View and search colleges</h2>
+<p>Click <span class="ui">Colleges</span> to see the college list. Open a college to view or edit it. <span class="ui">View public page</span> shows what visitors see.</p>
+<figure><img src="images/adm-colleges.jpg" alt="Colleges list"><figcaption>College management list</figcaption></figure>
+<h2>8.2 Add a college</h2>
+<ol class="steps">
+  <li>Click <span class="ui">Add college</span>.</li>
+  <li>Enter the college name, web address (a short name used in the page link) and type.</li>
+  <li>Click <span class="ui">Create draft</span>. A draft is not visible to the public.</li>
+  <li>Complete the tabs (profile, pictures, courses, fees).</li>
+  <li>Publish the college to make it <i>Active</i>.</li>
+</ol>
+<figure><img src="images/adm-college-add.jpg" alt="Add college"><figcaption>Adding a college</figcaption></figure>
+<h2>8.3 Edit a college</h2>
+<ol class="steps">
+  <li>Open the college.</li>
+  <li>Choose a tab: <span class="ui">Profile</span>, <span class="ui">Logo &amp; brochure</span>, <span class="ui">Photos</span>, <span class="ui">Courses</span> or <span class="ui">Fees</span>.</li>
+  <li>Make your changes and click <span class="ui">Save changes</span>.</li>
+</ol>
+<figure class="tall"><img src="images/adm-college-edit.jpg" alt="Edit college profile"><figcaption>Editing a college profile</figcaption></figure>
+<div class="tip">Enter admission, placement and accreditation information only from official sources that you have checked.</div>
+<h2>8.4 Hide, restore or delete a college</h2>
+<ul>
+  <li><span class="ui">Unpublish (make Inactive)</span> hides the college from the public.</li>
+  <li><span class="ui">Restore as draft</span> brings it back for editing.</li>
+  <li><span class="ui">Delete</span> is possible only when the college is not published. <b>Deletion is permanent.</b></li>
+</ul>
+<h2>8.5 College courses</h2>
+<ol class="steps">
+  <li>Open the college and choose <span class="ui">Courses</span>.</li>
+  <li>Click <span class="ui">Add a course</span> and fill in the details.</li>
+  <li>Use <span class="ui">Edit</span> to change, <span class="ui">Deactivate</span> or <span class="ui">Activate</span> to hide or show, and <span class="ui">Delete</span> to remove.</li>
+</ol>
+<p>A course with fee history cannot be deleted; deactivate it instead.</p>
+<figure class="small"><img src="images/adm-college-courses.jpg" alt="College courses"><figcaption>Courses of a college</figcaption></figure>
+<h2>8.6 College fees</h2>
+<ol class="steps">
+  <li>Open the college, choose <span class="ui">Fees</span> and select the course.</li>
+  <li>Click <span class="ui">New fee draft</span>, enter the amounts and save.</li>
+  <li>Add the source and the date the fee was checked, then publish.</li>
+  <li>A published fee cannot be edited. Click <span class="ui">New version</span> to change it, or <span class="ui">Archive</span> to retire it.</li>
+</ol>
+<figure class="small"><img src="images/adm-college-fees.jpg" alt="College fees"><figcaption>Fee versions for a course</figcaption></figure>
+<h2>8.7 Pictures, logo and brochure</h2>
+<p>Use the <span class="ui">Logo &amp; brochure</span> and <span class="ui">Photos</span> tabs to upload files. Use <span class="ui">Remove</span> to take one away. Upload only material you have permission to use.</p>
+<h2>8.8 Featured colleges</h2>
+<ol class="steps">
+  <li>Open <b>Featured colleges</b>.</li>
+  <li>Add a college, change the order with <span class="ui">↑</span> and <span class="ui">↓</span>, or click <span class="ui">Remove</span>.</li>
+  <li>Click <span class="ui">Save order</span>.</li>
+</ol>
+<figure class="small"><img src="images/adm-featured.jpg" alt="Featured colleges"><figcaption>Featured colleges</figcaption></figure>
+<h2>8.9 Course catalogue</h2>
+<ol class="steps">
+  <li>Click <span class="ui">Courses</span>.</li>
+  <li>To add: fill in name, slug (short web name), level, category and typical months, then click <span class="ui">Add course</span>.</li>
+  <li>To hide a course, click <span class="ui">Deactivate</span>.</li>
+</ol>
+<figure><img src="images/adm-courses.jpg" alt="Course catalogue"><figcaption>Course catalogue</figcaption></figure>
+<h2>8.10 Locations</h2>
+<p>On <b>Locations</b> (/admin/locations), enter a name, slug, kind (region, state or city) and what it belongs to, then click <span class="ui">Add location</span>. Use <span class="ui">Hide</span> to stop a location being offered.</p>
+<figure><img src="images/adm-locations.jpg" alt="Locations"><figcaption>Locations</figcaption></figure>
+<h2>8.11 College data imports</h2>
+<p><b>College data</b> (/admin/college-data) brings in official college lists (AISHE files, XLSX or CSV, up to 60 MB). Choose the data source and file, tick the “complete list” box only for a full list, and click <span class="ui">Upload and import</span>. Then check the <span class="ui">Review queue</span>, <span class="ui">Stale records</span> and <span class="ui">Coverage</span> tabs. Imports never delete records and do not overwrite fields an administrator has edited.</p>
+<figure><img src="images/adm-college-data.jpg" alt="College data import"><figcaption>Importing college data</figcaption></figure>
+<h2>8.12 Online UG &amp; PG programmes</h2>
+<p><span class="ui">Online UG &amp; PG</span> is a list for browsing online degree programmes. Search or filter by level, course and location.</p>
+<figure><img src="images/adm-online.jpg" alt="Online programmes"><figcaption>Online UG &amp; PG programmes</figcaption></figure>
+
+<!-- 9 -->
+<h1>9. Scholarships (administrator)</h1>
+<h2>9.1 Add a scholarship</h2>
+<ol class="steps">
+  <li>Click <span class="ui">Scholarships</span>, then <span class="ui">Add scholarship</span>.</li>
+  <li>Enter name, web address, type, description and the benefit.</li>
+  <li>Set eligibility rules (courses, states, categories, minimum percentage, family income) and documents needed.</li>
+  <li>Enter the academic year, deadline and official source.</li>
+  <li>Click <span class="ui">Create draft</span>, check it, then publish.</li>
+</ol>
+<figure class="small"><img src="images/adm-scholarships.jpg" alt="Scholarships list"><figcaption>Scholarships</figcaption></figure>
+<figure class="tall"><img src="images/adm-sch-add.jpg" alt="Add scholarship"><figcaption>Adding a scholarship</figcaption></figure>
+<h2>9.2 Edit or retire a scholarship</h2>
+<p>Open the scholarship, change the details and click <span class="ui">Save changes</span>. Use <span class="ui">Archive</span> to remove it from the public list. An archived scholarship can be restored.</p>
+<figure class="tall"><img src="images/adm-scholarship-edit.jpg" alt="Edit scholarship"><figcaption>Editing a scholarship</figcaption></figure>
+<h2>9.3 Review applications</h2>
+<ol class="steps">
+  <li>Click <span class="ui">Scholarship applications</span> and open an application.</li>
+  <li>Check details and documents. Set it to under review, or documents pending if something is missing.</li>
+  <li>Approve or reject it with a note and, if approved, the award. This needs the <b>Approve scholarships</b> permission.</li>
+</ol>
+<p>The “Likely eligible” label is a guide, never a decision.</p>
+<figure class="small"><img src="images/adm-sch-apps.jpg" alt="Scholarship applications"><figcaption>Scholarship applications</figcaption></figure>
+
+<!-- 10 -->
+<h1>10. Payments and reports</h1>
+<h2>10.1 Ask a student to pay</h2>
+<p>Payments are only for <b>your consultancy’s service charge</b>. Official college fees are never collected here.</p>
+<ol class="steps">
+  <li>Open the student’s enquiry and go to <b>Payment request</b>.</li>
+  <li>Enter the <span class="ui">Amount (₹)</span> and a <span class="ui">Description</span>.</li>
+  <li>Click <span class="ui">Send payment request</span>.</li>
+</ol>
+<h2>10.2 View and cancel payment requests</h2>
+<p>The <b>Payments</b> page (/admin/payments) lists all requests and their status. <span class="ui">Cancel request</span> works only for requests that are not paid.</p>
+<figure class="small"><img src="images/adm-payments.jpg" alt="Payments list"><figcaption>Payments (shown before online payment is switched on)</figcaption></figure>
+<div class="warn"><b>Online payment is off until your Razorpay account is connected.</b> Ask your technical support to add the Razorpay keys. Until then, students see the request but cannot pay online.</div>
+<h2>10.3 Reports and exports</h2>
+<ol class="steps">
+  <li>Click <span class="ui">Reports</span>.</li>
+  <li>Set <span class="ui">From</span> and <span class="ui">To</span> dates.</li>
+  <li>Read the figures and charts.</li>
+  <li>Under <b>Export to CSV</b>, choose Enquiries, Students, College applications or Scholarship applications.</li>
+  <li>Select the columns and download. The file opens in Excel.</li>
+</ol>
+<figure class="tall"><img src="images/adm-reports.jpg" alt="Reports"><figcaption>Reports and exports</figcaption></figure>
+<div class="warn">Columns marked <b>(personal)</b> contain names, emails or phone numbers. Download them only when needed, store the file safely and delete it afterwards.</div>
+<h2>10.4 Enquiry reports</h2>
+<p><span class="ui">Enquiry reports</span> shows results by counsellor, college and course. Filter by date, college, course, counsellor and status, and export to CSV.</p>
+<figure class="tall"><img src="images/adm-enquiry-reports.jpg" alt="Enquiry reports"><figcaption>Enquiry reports</figcaption></figure>
+
+<!-- 11 -->
+<h1>11. Communication and administration</h1>
+<h2>11.1 Email notifications</h2>
+<p><span class="ui">Email notifications</span> shows each system email and whether it was sent. Filter by status and use <span class="ui">Refresh</span>. If the page says email is not being sent, ask technical support to set up the email service.</p>
+<figure><img src="images/adm-email.jpg" alt="Email notifications"><figcaption>Email notifications (the sample system has no email service, so items show “Not sent”)</figcaption></figure>
+<h2>11.2 Feedback</h2>
+<ol class="steps">
+  <li>Click <span class="ui">Feedback</span>.</li>
+  <li>Type an answer and click <span class="ui">Reply</span> or <span class="ui">Reply and resolve</span>.</li>
+  <li>Use <span class="ui">Resolve</span> to close it without a reply.</li>
+  <li><span class="ui">Approve as testimonial</span> appears only when the student allowed publishing.</li>
+</ol>
+<figure><img src="images/adm-feedback.jpg" alt="Feedback management"><figcaption>Feedback</figcaption></figure>
+<h2>11.3 Personal data requests</h2>
+<ol class="steps">
+  <li>Click <span class="ui">Data requests</span> and read the request.</li>
+  <li>Check that the request really comes from the person concerned.</li>
+  <li>For a correction, enter the correct name or mobile and click <span class="ui">Save correction</span>.</li>
+  <li>Add a note for the student, then click <span class="ui">Mark completed</span> or <span class="ui">Reject</span>.</li>
+</ol>
+<figure class="small"><img src="images/adm-data-requests.jpg" alt="Data requests"><figcaption>Personal data requests</figcaption></figure>
+<div class="warn">Completing a <b>deletion</b> request removes the person’s identity from the records (they are made anonymous). <b>This cannot be undone.</b></div>
+<h2>11.4 Contact information</h2>
+<ol class="steps">
+  <li>Click <span class="ui">Contact information</span>.</li>
+  <li>Update company name, contact person, email, phone, WhatsApp number, address, map link, business hours and social media links.</li>
+  <li>Click <span class="ui">Save contact information</span>.</li>
+</ol>
+<figure><img src="images/adm-contact.jpg" alt="Contact information"><figcaption>Contact information shown on the website</figcaption></figure>
+<h2>11.5 Website pages and announcements</h2>
+<p>On <b>Website content</b> (/admin/content) you can edit the text of About us, FAQ, Privacy, Terms, Cookie policy, Admission process and Contact. You can also return a page to its built-in text.</p>
+<h3>Send an announcement</h3>
+<ol class="steps">
+  <li>Enter a <span class="ui">Title</span> and <span class="ui">Message</span>.</li>
+  <li>Choose <span class="ui">Who sees it</span> and, if wanted, <span class="ui">Show until</span>.</li>
+  <li>Tick the email box if students should also get it by email.</li>
+  <li>Click <span class="ui">Publish announcement</span>. Use <span class="ui">Withdraw</span> to remove it.</li>
+</ol>
+<figure><img src="images/adm-content.jpg" alt="Website content and announcements"><figcaption>Website content and announcements</figcaption></figure>
+<h2>11.6 Counsellors</h2>
+<h3>Add a counsellor</h3>
+<ol class="steps">
+  <li>Click <span class="ui">Counsellors</span>.</li>
+  <li>Enter full name, email and mobile (optional) and click <span class="ui">Add counsellor</span>.</li>
+  <li>A <b>temporary password</b> is shown once. Click <span class="ui">Copy password</span> and give it to the counsellor privately. It works for 72 hours and cannot be shown again.</li>
+  <li>The counsellor also receives an email link to choose a password, and must replace the temporary password at first sign-in.</li>
+</ol>
+<h3>View, edit and deactivate</h3>
+<ul>
+  <li>The <b>Performance</b> table shows assigned, contacted, pending, converted and overdue figures.</li>
+  <li><span class="ui">Edit</span> changes name or mobile.</li>
+  <li><span class="ui">Deactivate</span> signs the person out at once and blocks sign-in. Their enquiries stay assigned, so <b>reassign them</b>. They can be activated again.</li>
+  <li><span class="ui">Delete</span> removes the account for good: the person cannot sign in, and their open enquiries become unassigned.</li>
+</ul>
+<figure class="small"><img src="images/adm-counsellors.jpg" alt="Counsellors"><figcaption>Counsellor management and performance</figcaption></figure>
+<h2>11.7 Administrators and invitation codes</h2>
+<ol class="steps">
+  <li>Open <b>Administrators</b> (/admin/team).</li>
+  <li>To invite: enter name and email, tick the permissions and click <span class="ui">Send invitation</span>.</li>
+  <li>To change rights, edit the permissions of an existing administrator.</li>
+  <li>To make a code: choose the validity (codes are for administrators only), optionally limit it to one email, and click <span class="ui">Create code</span>. Copy it and share it privately.</li>
+  <li><span class="ui">Revoke</span> cancels an unused code.</li>
+</ol>
+<figure class="tall"><img src="images/adm-team.jpg" alt="Administrators"><figcaption>Administrators, permissions and invitation codes</figcaption></figure>
+<h2>11.8 Audit log</h2>
+<p>The <b>Audit log</b> (/admin/audit) records important actions: who did what, and when. Entries cannot be edited or removed from the screen.</p>
+<figure><img src="images/adm-audit.jpg" alt="Audit log"><figcaption>Audit log</figcaption></figure>
+
+<!-- 12 -->
+<h1>12. How to add, view, edit and delete records</h1>
+<p>Many records are deliberately <b>not deletable</b>, so that history is not lost. Use the closing or hiding option shown below.</p>
+<table>
+  <thead><tr><th style="width:30mm">Record</th><th>Add</th><th>View</th><th>Edit</th><th>Delete / remove</th></tr></thead>
+  <tbody>
+    <tr><td><b>Student</b></td><td>Student registers</td><td>Students</td><td>Student edits own profile; corrections via Data requests</td><td>Deletion request (made anonymous)</td></tr>
+    <tr><td><b>Callback request</b></td><td>Website form, or counsellor “Add Enquiry”</td><td>Enquiries / My Enquiries</td><td>Status, note, assignee, then Save</td><td>Not deleted; set to Closed</td></tr>
+    <tr><td><b>Enquiry</b></td><td>Student: New enquiry</td><td>Enquiries</td><td>Status, counsellor, follow-up, notes</td><td>Not deleted; close or withdraw</td></tr>
+    <tr><td><b>Document request</b></td><td>Request on enquiry</td><td>Enquiry page</td><td>Requested / Received / Waived</td><td>Mark as Waived</td></tr>
+    <tr><td><b>Appointment</b></td><td>Book session</td><td>Enquiry or Appointments</td><td>Move, Done</td><td>Cancel</td></tr>
+    <tr><td><b>College application</b></td><td>Record application</td><td>Enquiry or Admissions</td><td>Change status; Confirm admission</td><td>Not deleted</td></tr>
+    <tr><td><b>Payment request</b></td><td>Send payment request</td><td>Payments</td><td>Not editable</td><td>Cancel request (unpaid only)</td></tr>
+    <tr><td><b>College</b></td><td>Add college</td><td>Colleges</td><td>Tabs, then Save changes</td><td>Unpublish, then Delete</td></tr>
+    <tr><td><b>College course</b></td><td>Add a course</td><td>College → Courses</td><td>Edit, Deactivate</td><td>Delete (not if it has fee history)</td></tr>
+    <tr><td><b>Fee record</b></td><td>New fee draft</td><td>College → Fees</td><td>Draft only; New version after publishing</td><td>Archive</td></tr>
+    <tr><td><b>Catalogue course</b></td><td>Add course</td><td>Courses</td><td>Deactivate</td><td>Deactivate</td></tr>
+    <tr><td><b>Location</b></td><td>Add location</td><td>Locations</td><td>Hide</td><td>Hide</td></tr>
+    <tr><td><b>Scholarship</b></td><td>Add scholarship</td><td>Scholarships</td><td>Open, Save changes</td><td>Archive (can be restored)</td></tr>
+    <tr><td><b>Scholarship application</b></td><td>Student applies</td><td>Scholarship applications</td><td>Review and decide</td><td>Student may Withdraw</td></tr>
+    <tr><td><b>Counsellor</b></td><td>Add counsellor</td><td>Counsellors</td><td>Edit</td><td>Deactivate, Delete</td></tr>
+    <tr><td><b>Invitation code</b></td><td>Create code</td><td>Administrators</td><td>–</td><td>Revoke</td></tr>
+    <tr><td><b>Announcement</b></td><td>Publish announcement</td><td>Website content</td><td>–</td><td>Withdraw</td></tr>
+    <tr><td><b>Feedback</b></td><td>Student sends</td><td>Feedback</td><td>Reply, Resolve</td><td>Resolve</td></tr>
+    <tr><td><b>Saved college / comparison</b></td><td>Student saves</td><td>Student pages</td><td>–</td><td>Remove / Delete</td></tr>
+  </tbody>
+</table>
+
+<!-- 13 -->
+<h1>13. Common errors and troubleshooting</h1>
+<h2>13.1 Signing in and accounts</h2>
+<table>
+  <thead><tr><th style="width:68mm">Message or problem</th><th>What to do</th></tr></thead>
+  <tbody>
+    <tr><td>“Email or password is incorrect”</td><td>Check the email spelling and Caps Lock. Use <i>Forgot password?</i></td></tr>
+    <tr><td>“Too many failed sign-ins. Please wait 15 minutes or reset your password.”</td><td>Wait 15 minutes, or reset your password.</td></tr>
+    <tr><td>“Please verify your email first…”</td><td>Enter the 6-digit code from your email.</td></tr>
+    <tr><td>“This code is incorrect or has expired…”</td><td>Use the newest email, or click Resend code.</td></tr>
+    <tr><td>“This link is invalid or has expired. Please request a new one.”</td><td>Ask for a new reset link or invitation.</td></tr>
+    <tr><td>“This email is already registered. Please sign in instead.”</td><td>Sign in, or reset the password.</td></tr>
+    <tr><td>“That code is not right. Check the time on your phone and try again.”</td><td>Set your phone clock to automatic time, then try the new code. If your phone is lost, use a recovery code.</td></tr>
+    <tr><td>No email arrives</td><td>Check Spam. Wait a few minutes and resend. If nobody receives email, contact support.</td></tr>
+  </tbody>
+</table>
+<h2>13.2 Using the system</h2>
+<table>
+  <thead><tr><th style="width:68mm">Message or problem</th><th>What to do</th></tr></thead>
+  <tbody>
+    <tr><td>“This area is not available for your account”</td><td>Your role cannot open this page. Click “Go to your dashboard”.</td></tr>
+    <tr><td>A menu item or button is missing</td><td>You may not have the permission. Ask an administrator.</td></tr>
+    <tr><td>“This request was refused for security reasons. Please reload the page and try again.”</td><td>Reload the page. Use the correct website address.</td></tr>
+    <tr><td>“Too many requests, please try again later”</td><td>Wait a few minutes before trying again.</td></tr>
+    <tr><td>“This enquiry was updated by someone else. Reload to see its current status.”</td><td>Reload, check the new status, then make your change.</td></tr>
+    <tr><td>“This enquiry is finished. Start a new enquiry if you need more help.”</td><td>Send a new enquiry.</td></tr>
+    <tr><td>“Record a submitted college application first”</td><td>Record the college application as Submitted, then change the status.</td></tr>
+    <tr><td>“The counsellor already has a session at that time”</td><td>Choose another time.</td></tr>
+    <tr><td>“Choose a counsellor from the list” while booking a session</td><td>See the box in section 6.6.</td></tr>
+    <tr><td>“The file is too large”</td><td>Documents: up to 5 MB. Profile photo: up to 2 MB. Reduce the file size and try again.</td></tr>
+    <tr><td>“You already have an application for this scholarship”</td><td>Check My applications on the scholarships page.</td></tr>
+    <tr><td>“Unpublish (make inactive) the college before deleting it.”</td><td>Unpublish first, then delete.</td></tr>
+    <tr><td>“Published fees cannot be changed. Create a new draft version instead.”</td><td>Click New version.</td></tr>
+    <tr><td>“Online payment is not available yet. Please contact your counsellor.”</td><td>Pay as your counsellor advises. Administrators: ask support to connect Razorpay.</td></tr>
+  </tbody>
+</table>
+<h2>13.3 General steps when something does not work</h2>
+<ol class="steps">
+  <li>Check your internet connection.</li>
+  <li>Reload the page (<span class="ui">F5</span>, or pull down on a phone).</li>
+  <li>Sign out and sign in again.</li>
+  <li>Try another browser or a private window.</li>
+  <li>If the problem remains, contact support (chapter 14) with the page name, the time, the exact message, any reference number shown and a screenshot. <b>Never send your password or codes.</b></li>
+</ol>
+
+<!-- 14 -->
+<h1>14. Security guidelines and support</h1>
+<h2>14.1 For every user</h2>
+<ul>
+  <li>Use a long password that you do not use anywhere else.</li>
+  <li><b>Never share</b> your password, email codes or recovery codes. Support staff will not ask for them.</li>
+  <li>Sign out on shared or public computers.</li>
+  <li>Check the website address before typing your password. Be careful with links in unexpected messages.</li>
+  <li>Keep your phone, computer and browser up to date and locked.</li>
+  <li>Upload documents inside the system. Do not send them by email.</li>
+</ul>
+<h2>14.2 For administrators</h2>
+<ul>
+  <li>Turn on two-step sign-in for every administrator.</li>
+  <li>Give one account to one person. Do not share logins.</li>
+  <li>Give only the permissions each person needs, and review them regularly.</li>
+  <li>Deactivate counsellors on the day they leave, and reassign their enquiries.</li>
+  <li>Share invitation codes privately and revoke unused ones.</li>
+  <li>Review the audit log and email delivery regularly.</li>
+  <li>Protect downloaded files that contain personal data, and delete them when no longer needed.</li>
+  <li>Contact people only when they have agreed, and handle data requests promptly.</li>
+  <li>Make sure your technical team keeps backups and tests that they can be restored.</li>
+</ul>
+<h2>14.3 If you think an account has been misused</h2>
+<ol class="steps">
+  <li>Change your password at once and use <span class="ui">Sign out of all devices</span>.</li>
+  <li>Tell your administrator. They can deactivate accounts and check the audit log.</li>
+  <li>Contact technical support.</li>
+</ol>
+<h2>14.4 Services that must be set up</h2>
+<table>
+  <thead><tr><th style="width:45mm">Service</th><th>Needed for</th></tr></thead>
+  <tbody>
+    <tr><td>Email sending</td><td>Verification codes, password resets, invitations and notifications.</td></tr>
+    <tr><td>Razorpay keys</td><td>Online payment of the service charge.</td></tr>
+    <tr><td>WhatsApp number (Contact information)</td><td>WhatsApp links for students and visitors.</td></tr>
+  </tbody>
+</table>
+<h2>14.5 Support information</h2>
+<table>
+  <tr><td style="width:55mm">Support provider</td><td>{{supportProvider}}</td></tr>
+  <tr><td>Support email</td><td>{{supportEmail}}</td></tr>
+  <tr><td>Support phone / WhatsApp</td><td>{{supportPhone}}</td></tr>
+  <tr><td>Support hours</td><td>{{supportHours}}</td></tr>
+  <tr><td>Expected response time</td><td>{{supportResponse}}</td></tr>
+  <tr><td>Warranty / maintenance period</td><td>{{supportPeriod}}</td></tr>
+</table>
+<p>Students and visitors should contact the consultancy using the details on the website’s Contact page.</p>
+<h2>14.6 Simple glossary</h2>
+<table>
+  <thead><tr><th style="width:45mm">Word</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td>Enquiry</td><td>A student’s request for admission help.</td></tr>
+    <tr><td>Callback request</td><td>A short request for a phone call.</td></tr>
+    <tr><td>Follow-up</td><td>The next date to contact the student.</td></tr>
+    <tr><td>Draft / Published</td><td>Not yet visible / visible to the public.</td></tr>
+    <tr><td>Archive / Deactivate</td><td>Put out of use without losing history.</td></tr>
+    <tr><td>CSV</td><td>A table file that opens in Excel.</td></tr>
+    <tr><td>Slug / web address</td><td>A short name used in a page link, such as <i>sample-college</i>.</td></tr>
+  </tbody>
+</table>
+
+</body>
+</html>

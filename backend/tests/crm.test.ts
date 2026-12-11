@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AuditLogModel } from '../src/models/AuditLog.js';
-import { EnquiryModel } from '../src/models/Enquiry.js';
+import { prisma } from '../src/config/database.js';
 import { istDay } from '../src/services/enquiryAdmin.service.js';
 import { allowedTransitions, isOpen } from '../src/services/enquiryWorkflow.js';
 import { enquiryWorld, submitEnquiry } from './enquiryFixtures.js';
@@ -77,8 +76,8 @@ describe('quick views, export and dashboard', () => {
     const today = await submitEnquiry(w);
     const late = await submitEnquiry(w, { courses: [String(w.p.mba._id)], colleges: [] });
     const { start } = istDay();
-    await EnquiryModel.updateOne({ _id: today.id }, { $set: { followUpAt: new Date(start.getTime() + 60_000) } });
-    await EnquiryModel.updateOne({ _id: late.id }, { $set: { followUpAt: new Date(start.getTime() - 60_000) } });
+    await prisma.enquiry.update({ where: { id: today.id }, data: { followUpAt: new Date(start.getTime() + 60_000) } });
+    await prisma.enquiry.update({ where: { id: late.id }, data: { followUpAt: new Date(start.getTime() - 60_000) } });
     const ids = async (quick: string) => (await w.admin.c.get(`/api/admin/enquiries?quick=${quick}`)).body.data.map((e: { id: string }) => e.id);
     expect(await ids('today')).toEqual([today.id]);
     expect(await ids('overdue')).toEqual([late.id]);
@@ -97,14 +96,14 @@ describe('quick views, export and dashboard', () => {
   it('exports the filtered list as CSV only with reports.export, neutralising formulas, and audits it', async () => {
     const w = await enquiryWorld();
     await submitEnquiry(w);
-    await EnquiryModel.updateMany({}, { $set: { 'studentSnapshot.name': '=HYPERLINK("x")' } });
+    await prisma.$executeRaw`UPDATE enquiries SET "studentSnapshot" = jsonb_set("studentSnapshot", '{name}', to_jsonb('=HYPERLINK("x")'::text))`;
     const res = await w.admin.c.get('/api/admin/enquiries/export?quick=new');
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toMatch(/text\/csv/);
     expect(res.headers['content-disposition']).toMatch(/attachment; filename="enquiries-/);
     expect(res.text).toContain('"reference","status"');
     expect(res.text).toContain(`"'=HYPERLINK(""x"")"`);
-    expect(await AuditLogModel.countDocuments({ action: 'enquiry.exported' })).toBe(1);
+    expect(await prisma.auditLog.count({ where: { action: 'enquiry.exported' } })).toBe(1);
 
     const counsellor = await createLimitedAdmin(['enquiries.manage']);
     expect((await counsellor.c.get('/api/admin/enquiries/export')).status).toBe(403);

@@ -1,19 +1,14 @@
 // One-off Stage 3 migration (`npm run migrate:stage3`). Explicit only; safe to run more than once.
-// - Grants the new `admissions.confirm` permission to administrators who can manage administrators (the owners).
-//   Other admins get it only when an owner grants it.
-// - Creates the indexes of the new enquiry, application and appointment collections.
+// - Grants the `admissions.confirm` permission (other admins get it only when an owner grants it) to owner admins (those with admins.manage).
+// - Indexes and constraints are part of the PostgreSQL schema (backend/prisma/migrations; `npm run prisma:deploy`).
 import { connectDatabase, disconnectDatabase } from '../../backend/src/config/database.js';
 import { env } from '../../backend/src/config/env.js';
-import { AdmissionApplicationModel } from '../../backend/src/models/Admission.js';
-import { AppointmentModel } from '../../backend/src/models/Appointment.js';
-import { EnquiryEventModel, EnquiryModel } from '../../backend/src/models/Enquiry.js';
-import { UserModel } from '../../backend/src/models/User.js';
+import { grantToOwnerAdmins } from './grant-permissions.lib.js';
 
 async function main() {
-  await connectDatabase(env.MONGODB_URI, { attempts: 1 });
-  const granted = await UserModel.updateMany({ role: 'admin', permissions: 'admins.manage' }, { $addToSet: { permissions: 'admissions.confirm' } });
-  for (const m of [EnquiryModel, EnquiryEventModel, AdmissionApplicationModel, AppointmentModel]) await m.createIndexes();
-  console.error(`Stage 3 migration: admissions.confirm granted to ${granted.modifiedCount} owner admin(s); enquiry indexes created.`);
+  await connectDatabase(env.DATABASE_URL, { attempts: 1 });
+  const granted = await grantToOwnerAdmins(['admissions.confirm']);
+  console.error(`Stage 3 migration: new permissions granted to ${granted} owner admin(s).`);
 }
 
 main()

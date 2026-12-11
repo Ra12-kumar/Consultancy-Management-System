@@ -1,11 +1,12 @@
+import { pageMetadata } from "@/lib/seo";
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { Skeleton } from "@/components/ui/Feedback";
 import UdanCourses from "@/features/landing/UdanCourses";
 
-export const metadata: Metadata = { title: "Browse courses", description: "Courses at verified colleges with fees, eligibility, mode and deadlines." };
+export const metadata: Metadata = pageMetadata({ title: "Browse courses", description: "Browse courses at verified colleges in India with fees, eligibility, study mode and admission deadlines.", path: "/courses" });
 
-// The Udaan course browser (previous design: features/catalog/CoursesCatalog). Filters live in the URL
+// The UddanPath Consultancy course browser (previous design: features/catalog/CoursesCatalog). Filters live in the URL
 // (useSearchParams), so the page renders inside Suspense.
 export default function CoursesPage() {
   return (

@@ -101,7 +101,7 @@ export function CompareTable({ result }: { result: CompareResult }) {
       ["Official college fees (per year)", perYear],
       ["Official college fees (whole course)", (c) => (fee(c) ? formatINR(fee(c)!.officialTotalMinor) : "Fee not verified")],
       ["Discount", (c) => (fee(c)?.discountMinor ? `− ${formatINR(fee(c)!.discountMinor)}` : "—")],
-      ["Udaan service charge (separate)", (c) => formatINR(fee(c)?.consultancyServiceChargeMinor)],
+      ["UddanPath Consultancy service charge (separate)", (c) => formatINR(fee(c)?.consultancyServiceChargeMinor)],
       ["Estimated total", (c) => <strong>{formatINR(fee(c)?.estimatedTotalMinor)}</strong>],
       ["Hostel per year (if opted)", (c) => (current(c)?.hostelAnnualMinor != null ? formatINR(current(c)!.hostelAnnualMinor!) : "—")],
       ["Optional hostel / transport (whole course, if opted)", (c) => (fee(c)?.optionalTotalMinor ? formatINR(fee(c)!.optionalTotalMinor) : "—")],

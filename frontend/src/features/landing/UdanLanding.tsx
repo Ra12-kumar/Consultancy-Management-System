@@ -10,7 +10,7 @@ import UdanSearch from "./UdanSearch";
 const sans = Inter({ subsets: ["latin"], variable: "--font-udan-sans" });
 const serif = Libre_Baskerville({ subsets: ["latin"], weight: "400", variable: "--font-udan-serif" });
 
-// Udaan landing page, built from the client's Figma design ("Udaan · Find your way forward"). Every action
+// UddanPath Consultancy landing page, built from the client's Figma design ("UddanPath Consultancy · Find your way forward"). Every action
 // leads to a working part of the app: the college finder, course browser, sign-in, contact and the
 // callback form (POST /api/leads/callback).
 
@@ -52,10 +52,10 @@ const GUIDES = [
   { icon: "files", category: "APPLICATION ESSENTIALS", title: "Your admissions document checklist", summary: "Keep your marksheets, IDs and certificates ready before you apply.", where: "Admission process", href: "/admission-process" },
 ];
 const FAQS = [
-  ["What does counselling with Udaan cost?", "The scope of support and any charges will be explained before you choose a service. Ask your counsellor for a written breakdown, including what’s included and any applicable terms. College application and tuition fees are separate."],
+  ["What does counselling with UddanPath Consultancy cost?", "The scope of support and any charges will be explained before you choose a service. Ask your counsellor for a written breakdown, including what’s included and any applicable terms. College application and tuition fees are separate."],
   ["Can you guarantee admission to a college?", "No. Admission decisions rest with colleges and official counselling authorities. We help you understand eligibility, build a realistic shortlist and prepare strong applications, but no seat is guaranteed."],
   ["Can my parents join the counselling session?", "Yes. Parents and guardians are welcome in every conversation, and you can choose “Parent / guardian” when you request a callback."],
-  ["Can I explore colleges that aren’t Udaan partners?", "Yes. The college finder lists institutions across India whether or not they work with us, and your counsellor will discuss any option that suits you."],
+  ["Can I explore colleges that aren’t UddanPath Consultancy partners?", "Yes. The college finder lists institutions across India whether or not they work with us, and your counsellor will discuss any option that suits you."],
   ["What should I prepare for my first conversation?", "Your latest marks, any entrance exam scores, the courses and places you are considering, and a rough budget. It’s fine if you are not sure yet; that is what the conversation is for."],
 ];
 
@@ -91,11 +91,10 @@ function Intro({ label, title, children, light = false, id }: { label: string; t
   );
 }
 
-function Brand({ light = false }: { light?: boolean }) {
+function Brand() {
   return (
-    <span className="flex items-center gap-2.5">
-      <img src={`/udan/${light ? "flight-mark-light" : "flight-mark"}.svg`} alt="" width={35} height={34} />
-      <span className={`font-[family-name:var(--font-udan-sans)] text-[32px] font-bold tracking-[-1.3px] ${light ? "text-white" : "text-[#10283f]"}`}>udaan</span>
+    <span className="flex items-center">
+      <img src="/udan/udpath-logo.png" alt="UddanPath Consultancy" width={1536} height={1024} className="h-16 w-auto rounded-lg" />
     </span>
   );
 }
@@ -133,7 +132,7 @@ export default function UdanLanding() {
         </nav>
       </div>
       <header className={`flex min-h-[88px] flex-wrap items-center justify-between gap-4 bg-white py-3 ${gutter}`}>
-        <Link href="/" aria-label="Udaan home">
+        <Link href="/" aria-label="UddanPath Consultancy home">
           <Brand />
         </Link>
         <nav aria-label="Main" className="order-3 flex w-full gap-6 overflow-x-auto text-sm font-medium lg:order-none lg:w-auto lg:gap-[30px]">
@@ -393,7 +392,7 @@ export default function UdanLanding() {
         <section id="institutions" aria-labelledby="udan-institutions" className={`flex flex-col items-center gap-12 bg-[#10283f] py-20 lg:flex-row lg:gap-[100px] ${gutter}`}>
           <div className="w-full space-y-[26px] lg:w-[650px] lg:shrink-0">
             <Intro id="udan-institutions" light label="FOR COLLEGES & UNIVERSITIES" title="Connect with students who see a future with you.">
-              Bring your programmes to the right conversations. Partner with Udaan for clear programme discovery and a more considered admissions journey.
+              Bring your programmes to the right conversations. Partner with UddanPath Consultancy for clear programme discovery and a more considered admissions journey.
             </Intro>
             <Checks icon="check-gold" tone="text-[#c8d2da]" items={["Present accurate courses, entry criteria and fee information", "Support relevant enquiries with a shared follow-up process", "Keep student consent and transparent communication central"]} />
             <p className="text-xs text-[#c8d2da]">For admissions teams and institutional decision-makers.</p>
@@ -446,7 +445,7 @@ export default function UdanLanding() {
         <section id="guidance" aria-labelledby="udan-guidance" className={`flex flex-col items-center gap-12 bg-[#f7f5ef] py-20 lg:flex-row lg:gap-[100px] ${gutter}`}>
           <div className="w-full space-y-7 lg:w-[500px] lg:shrink-0">
             <Intro id="udan-guidance" label="ONE CONVERSATION IS A GOOD START" title="Your future deserves a thoughtful first step.">
-              Tell us a little about yourself. A Udaan counsellor can help you understand your options and decide where to go next.
+              Tell us a little about yourself. A UddanPath Consultancy counsellor can help you understand your options and decide where to go next.
             </Intro>
             <Checks icon="check" tone={muted} items={["A conversation about your goals, not a sales pitch", "Space for your questions—and your family’s", "Clear next steps, with no obligation to apply"]} />
             <a href="#institutions" className="block text-[13px] hover:underline">
@@ -463,7 +462,7 @@ export default function UdanLanding() {
       <footer className={`bg-[#0b1d30] pt-[60px] pb-7 text-[#c8d2da] ${gutter}`}>
         <div className="flex flex-col gap-12 lg:flex-row lg:gap-[85px]">
           <div className="space-y-[22px] lg:w-[440px] lg:shrink-0">
-            <Brand light />
+            <Brand />
             <p className="font-[family-name:var(--font-udan-serif)] text-[25px] leading-[1.5] text-white">
               Big ambitions.
               <br />A path that’s yours.
@@ -473,8 +472,8 @@ export default function UdanLanding() {
           <div className="grid flex-1 grid-cols-2 gap-10 sm:grid-cols-3">
             {[
               ["For students", [["Find colleges", "/colleges"], ["Explore courses", "/courses"], ["Counselling", "#counselling"], ["Student resources", "#resources"]]],
-              ["For institutions", [["Partner with Udaan", "#institutions"], ["Our approach", "#institutions"]]],
-              ["About Udaan", [["Our purpose", "/about"], ["How we work", "/admission-process"], ["FAQs", "/faq"]]],
+              ["For institutions", [["Partner with UddanPath Consultancy", "#institutions"], ["Our approach", "#institutions"]]],
+              ["About UddanPath Consultancy", [["Our purpose", "/about"], ["How we work", "/admission-process"], ["FAQs", "/faq"]]],
             ].map(([heading, links]) => (
               <nav key={heading as string} aria-label={heading as string} className="flex flex-col gap-[18px] text-xs">
                 <p className="text-[13px] font-semibold text-white">{heading as string}</p>
@@ -491,7 +490,7 @@ export default function UdanLanding() {
         <FooterContact className="mt-11 border-t border-[#375066] pt-8" />
         <div className="mt-11 space-y-5 border-t border-[#375066] pt-5 text-[11px]">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <p>© 2026 Udaan. All rights reserved.</p>
+            <p>© 2026 UddanPath Consultancy. All rights reserved.</p>
             <nav aria-label="Policies" className="flex flex-wrap gap-6">
               <Link href="/privacy" className="hover:text-white hover:underline">
                 Privacy policy
@@ -504,7 +503,7 @@ export default function UdanLanding() {
               </Link>
             </nav>
           </div>
-          <p className="text-[10px] leading-[1.7]">Udaan provides guidance, not guaranteed admission. Eligibility, fees and availability are set by institutions and official authorities. Always confirm the latest information before applying.</p>
+          <p className="text-[10px] leading-[1.7]">UddanPath Consultancy provides guidance, not guaranteed admission. Eligibility, fees and availability are set by institutions and official authorities. Always confirm the latest information before applying.</p>
         </div>
       </footer>
     </div>

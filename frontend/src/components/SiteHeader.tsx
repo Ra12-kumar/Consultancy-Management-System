@@ -14,17 +14,19 @@ export const NAV = [
   { href: "/about", label: "About" },
 ] as const;
 
+// What a signed-in student sees in the header (client design): their own pages, nothing else.
+const STUDENT_NAV = [
+  { href: "/colleges", label: "Find colleges" },
+  { href: "/courses", label: "Courses" },
+  { href: "/student/enquiries", label: "My enquiries" },
+  { href: "/student/profile", label: "Profile" },
+] as const;
+
 function Logo() {
   return (
-    <Link href="/" className="flex items-center gap-2 text-lg font-bold tracking-tight" aria-label="Udaan home">
-      <span aria-hidden="true" className="inline-flex size-9 items-center justify-center rounded-xl bg-navy text-gold shadow-sm ring-1 ring-gold/40">
-        <svg viewBox="0 0 24 24" className="size-5" fill="currentColor">
-          <path d="M12 3 1 9l11 6 9-4.9V17h2V9L12 3Zm-6 9.6V16c0 1.7 2.7 3 6 3s6-1.3 6-3v-3.4l-6 3.3-6-3.3Z" />
-        </svg>
-      </span>
-      <span>
-        Udaan
-      </span>
+    <Link href="/" className="flex items-center" aria-label="UddanPath Consultancy home">
+      {/* eslint-disable-next-line @next/next/no-img-element -- local logo */}
+      <img src="/udan/udpath-logo.png" alt="UddanPath Consultancy" width={1536} height={1024} className="h-12 w-auto rounded-lg" />
     </Link>
   );
 }
@@ -95,6 +97,9 @@ export default function SiteHeader() {
   // hydrated it shows the same "loading" state the server rendered, so the HTML always matches.
   const status = useHydrated() ? auth.status : "loading";
   const pathname = usePathname();
+  const isStudent = status === "signedIn" && auth.user?.role === "student";
+  const links = isStudent ? STUDENT_NAV : NAV;
+  const current = (href: string) => (pathname === href || pathname.startsWith(`${href}/`) ? "page" : undefined);
   const [menu, setMenu] = useState(false);
   // eslint-disable-next-line react-hooks/set-state-in-effect -- close the mobile menu after navigation
   useEffect(() => setMenu(false), [pathname]);
@@ -105,9 +110,9 @@ export default function SiteHeader() {
         <Logo />
         <nav aria-label="Main" className="hidden lg:block">
           <ul className="flex items-center gap-1 text-sm">
-            {NAV.map((item) => (
+            {links.map((item) => (
               <li key={item.href}>
-                <Link href={item.href} aria-current={pathname === item.href ? "page" : undefined} className="inline-flex min-h-11 items-center rounded-lg px-3 font-medium text-foreground/85 hover:bg-foreground/5 hover:text-foreground aria-[current=page]:text-accent-text">
+                <Link href={item.href} aria-current={current(item.href)} className="inline-flex min-h-11 items-center rounded-lg px-3 font-medium text-foreground/85 hover:bg-foreground/5 hover:text-foreground aria-[current=page]:text-accent-text">
                   {item.label}
                 </Link>
               </li>
@@ -115,9 +120,9 @@ export default function SiteHeader() {
           </ul>
         </nav>
         <div className="flex items-center gap-2">
-          <Link href="/enquire" className="hidden min-h-11 items-center rounded-xl bg-accent px-4 text-sm font-semibold text-accent-fg shadow-sm hover:brightness-105 sm:inline-flex">
+          {!isStudent && <Link href="/enquire" className="hidden min-h-11 items-center rounded-xl bg-accent px-4 text-sm font-semibold text-accent-fg shadow-sm hover:brightness-105 sm:inline-flex">
             Enquire for admission
-          </Link>
+          </Link>}
           {status === "signedIn" ? (
             <ProfileMenu />
           ) : status === "signedOut" ? (
@@ -138,7 +143,7 @@ export default function SiteHeader() {
       {menu && (
         <nav id="mobile-nav" aria-label="Mobile" className="border-t border-line bg-surface px-4 pb-4 lg:hidden">
           <ul className="space-y-1 pt-2">
-            {NAV.map((item) => (
+            {links.map((item) => (
               <li key={item.href}>
                 <Link href={item.href} className="block rounded-lg px-3 py-3 font-medium hover:bg-surface-2">
                   {item.label}
@@ -153,9 +158,9 @@ export default function SiteHeader() {
               </li>
             )}
           </ul>
-          <Link href="/enquire" className="mt-3 flex min-h-12 items-center justify-center rounded-xl bg-accent font-semibold text-accent-fg">
+          {!isStudent && <Link href="/enquire" className="mt-3 flex min-h-12 items-center justify-center rounded-xl bg-accent font-semibold text-accent-fg">
             Enquire for admission
-          </Link>
+          </Link>}
         </nav>
       )}
     </header>

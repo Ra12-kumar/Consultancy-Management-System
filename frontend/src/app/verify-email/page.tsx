@@ -1,3 +1,4 @@
+import { NO_INDEX } from "@/lib/seo";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -5,7 +6,7 @@ import { VerifyEmail } from "@/features/auth/TokenForms";
 import AuthCard from "@/features/auth/AuthCard";
 import { Spinner } from "@/components/ui/Feedback";
 
-export const metadata: Metadata = { title: "Verify your email" };
+export const metadata: Metadata = { title: "Verify your email", robots: NO_INDEX };
 
 export default function Page() {
   return (

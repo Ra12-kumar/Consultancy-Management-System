@@ -1,7 +1,8 @@
+import { pageMetadata } from "@/lib/seo";
 import type { Metadata } from "next";
 import ContentPage from "@/features/content/ContentPage";
 
-export const metadata: Metadata = { title: "About the consultancy" };
+export const metadata: Metadata = pageMetadata({ title: "About the consultancy", description: "Meet the admission counsellors who guide students through choosing colleges, courses and scholarships in India, from first enquiry to admission.", path: "/about" });
 
 export default function AboutPage() {
   return (

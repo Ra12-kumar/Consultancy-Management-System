@@ -4,7 +4,7 @@ import type { NextConfig } from "next";
 
 // One settings file for the whole project: load the project-root .env (Next.js on its own only reads
 // frontend/.env*). Only NEXT_PUBLIC_* values are inlined into browser code; backend secrets in the same
-// file (MONGODB_URI, SESSION_SECRET, SMTP_*) are never referenced by the frontend and never bundled.
+// file (DATABASE_URL, SESSION_SECRET, SMTP_*) are never referenced by the frontend and never bundled.
 loadEnvConfig(path.resolve(process.cwd(), ".."));
 
 // Where this server forwards /api/* (server-side only; the browser only ever sees this site's own /api).

@@ -37,8 +37,8 @@ test("a student registers, verifies with the emailed code, submits an enquiry an
   await page.getByLabel(/^Email/).fill(student.email);
   await page.getByLabel(/Mobile number/).fill(student.mobile);
   await page.getByLabel(/^Password/).fill(STUDENT_PASSWORD);
-  await page.getByLabel(/Confirm password/).fill(STUDENT_PASSWORD);
-  await page.getByRole("button", { name: "Create student account" }).click();
+  await page.getByLabel(/I agree to the/).check();
+  await page.getByRole("button", { name: "Create account" }).click();
   // Next: the 6-digit code from the email. Unverified students cannot sign in.
   await page.waitForURL(/\/verify-email\?sent=1/);
   // E2E runs without SMTP, so the page must say honestly that no code could be emailed (never a false "sent").

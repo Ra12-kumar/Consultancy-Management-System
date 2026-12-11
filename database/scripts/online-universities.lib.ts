@@ -3,10 +3,8 @@
 // Facts come from two sources only: each university's official website (name, city, website, logo) and the
 // UGC-DEB list of programmes entitled to run in online mode (the online UG/PG courses).
 import type { Request } from 'express';
-import { CollegeModel, normalizeName } from '../../backend/src/models/College.js';
-import { CollegeCourseModel } from '../../backend/src/models/CollegeCourse.js';
-import { CourseModel } from '../../backend/src/models/Course.js';
-import { LocationModel } from '../../backend/src/models/Location.js';
+import { prisma } from '../../backend/src/config/database.js';
+import { normalizeName } from '../../backend/src/models/College.js';
 import { createCollege, createCourse, createLocation, createOffering, setCollegeStatus, updateCollege, updateOffering } from '../../backend/src/services/catalog.service.js';
 import { collegeBody, collegePatch, offeringBody } from '../../backend/src/validators/catalog.validators.js';
 
@@ -207,7 +205,10 @@ export type ImportReport = {
 };
 
 async function ensurePlaces(req: Request, needed: Set<string>) {
-  const bySlug = async (slug: string) => (await LocationModel.findOne({ slug }).lean()) as { _id: unknown; kind: string } | null;
+  const bySlug = async (slug: string) => {
+    const l = await prisma.location.findUnique({ where: { slug }, select: { id: true, kind: true } });
+    return l && { _id: l.id, kind: l.kind };
+  };
   for (const city of needed) {
     const c = get(CITIES, city);
     const s = get(STATES, c.state);
@@ -230,8 +231,8 @@ async function ensurePlaces(req: Request, needed: Set<string>) {
 async function ensureCourses(req: Request, slugs: Set<string>) {
   const ids = new Map<string, string>();
   for (const slug of slugs) {
-    const existing = (await CourseModel.findOne({ slug }).select('_id').lean()) as { _id: unknown } | null;
-    if (existing) ids.set(slug, String(existing._id));
+    const existing = await prisma.course.findUnique({ where: { slug }, select: { id: true } });
+    if (existing) ids.set(slug, existing.id);
     else {
       const d = get(COURSES, slug);
       ids.set(slug, (await createCourse({ name: d.name, slug, level: d.level, category: d.category, typicalDurationMonths: d.months, isActive: true, sortOrder: 100 }, req)).id);
@@ -244,10 +245,11 @@ async function ensureCourses(req: Request, slugs: Set<string>) {
 // same state. Two different matches are a conflict for an admin to resolve, never merged automatically.
 async function existingCollege(u: OnlineUniversityRecord, stateName: string) {
   const names = [u.name, ...u.aliases].map(normalizeName);
-  const hits = (await CollegeModel.find({ $or: [{ slug: u.slug }, { normalizedName: { $in: names }, state: new RegExp(`^${stateName}$`, 'i') }] })
-    .select('_id slug status')
-    .lean()) as Array<{ _id: unknown; slug: string; status: string }>;
-  const unique = [...new Map(hits.map((h) => [String(h._id), h])).values()];
+  const hits = await prisma.college.findMany({
+    where: { OR: [{ slug: u.slug }, { normalizedName: { in: names }, state: { equals: stateName, mode: 'insensitive' } }] },
+    select: { id: true, slug: true, status: true },
+  });
+  const unique = [...new Map(hits.map((h) => [h.id, h])).values()];
   if (unique.length > 1) return { conflict: unique.map((h) => h.slug) };
   return { college: unique[0] ?? null };
 }
@@ -286,13 +288,13 @@ export async function importOnlineUniversities(file: OnlineUniversitiesFile, o: 
       report.note = `Several catalogue records match (${found.conflict!.join(', ')}); resolve the duplicate in Admin > Colleges`;
       continue;
     }
-    const location = (await LocationModel.findOne({ slug: u.city, kind: 'city' }).select('_id').lean()) as { _id: unknown };
+    const location = (await prisma.location.findFirst({ where: { slug: u.city, kind: 'city' }, select: { id: true } }))!;
     const sources = [`Official website: ${website.finalUrl ?? u.website}`, `Online programmes: UGC-DEB HEI programme list (${file.sources.ugcDeb}), listed as "${u.ugcDeb.listedAs}", ${u.ugcDeb.session} session`];
     if (logo.ok) sources.push(`Logo: ${u.logoUrl}`);
     const fields = {
       name: u.name,
       type: u.type,
-      location: String(location._id),
+      location: location.id,
       website: u.website,
       // A logo is shown only when its official address answered with an image.
       logoUrl: logo.ok ? u.logoUrl : '',
@@ -307,8 +309,8 @@ export async function importOnlineUniversities(file: OnlineUniversitiesFile, o: 
     let id: string;
     if (found.college) {
       // Only the fields this import is responsible for change; everything an admin added stays.
-      await updateCollege(String(found.college._id), collegePatch.parse(fields), o.req);
-      id = String(found.college._id);
+      await updateCollege(found.college.id, collegePatch.parse(fields), o.req);
+      id = found.college.id;
       report.action = 'updated';
     } else {
       id = (await createCollege(collegeBody.parse({ ...fields, slug: u.slug }), o.req)).id;
@@ -318,9 +320,9 @@ export async function importOnlineUniversities(file: OnlineUniversitiesFile, o: 
     for (const p of programmes) {
       const course = courseIds.get(p.course)!;
       const description = `Online mode. Entitled by UGC-DEB for the ${u.ugcDeb.session} session (listed as "${p.listedAs}"). The duration is the UGC minimum for this level unless the listing states one; confirm the duration, fees and eligibility with the university.`;
-      const existing = (await CollegeCourseModel.findOne({ college: id, course, specialization: p.specialization }).select('_id').lean()) as { _id: unknown } | null;
+      const existing = await prisma.collegeCourse.findUnique({ where: { collegeId_courseId_specialization: { collegeId: id, courseId: course, specialization: p.specialization } }, select: { id: true } });
       if (existing) {
-        await updateOffering(String(existing._id), { mode: 'online', status: 'active', durationMonths: p.durationMonths, description }, o.req);
+        await updateOffering(existing.id, { mode: 'online', status: 'active', durationMonths: p.durationMonths, description }, o.req);
         report.offerings.updated += 1;
       } else {
         await createOffering(id, offeringBody.parse({ course, specialization: p.specialization, durationMonths: p.durationMonths, mode: 'online', status: 'active', description }), o.req);

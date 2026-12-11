@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import * as c from '../controllers/admin.controller.js';
-import { authenticate, requirePermission, requireRole } from '../middleware/auth.js';
+import { authenticate, requireAdminMfa, requirePermission, requireRole } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { EMAIL_STATUSES } from '../models/EmailDelivery.js';
 import { ENQUIRY_STATUSES } from '../models/Enquiry.js';
@@ -23,7 +23,7 @@ import { adminSupportRouter } from './support.routes.js';
 
 // /api/admin — admins only; each route also needs its specific permission.
 export const adminRouter = Router();
-adminRouter.use(authenticate, requireRole('admin'));
+adminRouter.use(authenticate, requireRole('admin'), requireAdminMfa);
 // Any successful admin change clears the public cache (catalogue, site content, scholarships) before answering.
 adminRouter.use(invalidateOnWrite());
 
@@ -62,6 +62,7 @@ const val = (req: unknown) => (req as AnyValid).valid;
 adminRouter.get('/team/counsellors', team, validate({ query: z.object({ from: z.coerce.date().optional(), to: z.coerce.date().optional() }).strict() }), async (req, res) => sendSuccess(res, await counsellors.performance(val(req).query)));
 adminRouter.post('/team/counsellors', team, validate({ body: z.object({ name: nameSchema, email: emailSchema, mobile: mobileSchema.optional() }).strict() }), async (req, res) => sendSuccess(res, await counsellors.createCounsellor(val(req).body, req), { status: 201 }));
 adminRouter.patch('/team/counsellors/:id', team, validate({ params: z.object({ id: objectIdSchema }), body: z.object({ name: nameSchema, mobile: mobileSchema }).partial().strict() }), async (req, res) => sendSuccess(res, await counsellors.updateCounsellor(val(req).params.id, val(req).body, req)));
+adminRouter.delete('/team/counsellors/:id', team, validate({ params: z.object({ id: objectIdSchema }) }), async (req, res) => sendSuccess(res, await counsellors.deleteCounsellor(val(req).params.id, req)));
 adminRouter.post('/team/counsellors/:id/deactivate', team, validate({ params: z.object({ id: objectIdSchema }) }), async (req, res) => sendSuccess(res, await counsellors.setCounsellorActive(val(req).params.id, false, req)));
 adminRouter.post('/team/counsellors/:id/activate', team, validate({ params: z.object({ id: objectIdSchema }) }), async (req, res) => sendSuccess(res, await counsellors.setCounsellorActive(val(req).params.id, true, req)));
 // Enquiry reports: counsellor-, college- and course-wise, with date, college, course, counsellor and status filters.

@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 // Phone-sized checks: the menu works, pages do not scroll sideways, and the extra college filters open as a panel.
 test("the mobile menu opens and leads to the college directory", async ({ page }) => {
-  // The home page is the Udaan landing page with its own header, so start from a page with the site menu.
+  // The home page is the UddanPath Consultancy landing page with its own header, so start from a page with the site menu.
   await page.goto("/about");
   await page.getByRole("button", { name: "Open menu" }).click();
   const menu = page.getByRole("navigation", { name: "Mobile" });

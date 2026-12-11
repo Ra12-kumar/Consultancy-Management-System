@@ -6,12 +6,13 @@ import { Button } from "@/components/ui/Button";
 import { TextField } from "@/components/ui/Field";
 import { Alert, Badge, Card, EmptyState } from "@/components/ui/Feedback";
 import { useApiData } from "@/hooks/useApiData";
-import { apiGet, apiPatch, apiPost, fieldErrors } from "@/services/api";
+import { apiDelete, apiGet, apiPatch, apiPost, fieldErrors } from "@/services/api";
 import type { ApiError, User } from "@/types/api";
 import type { CounsellorStats } from "@/types/enquiry";
 import { LoadState, PageTitle, fmtDate } from "./shared";
 
 type Row = User & { stats: CounsellorStats };
+type Created = User & { temporaryPassword: string; temporaryPasswordExpiresAt: string };
 const STAT_COLUMNS: Array<[keyof CounsellorStats, string]> = [
   ["assigned", "Assigned"],
   ["contacted", "Contacted"],
@@ -22,8 +23,8 @@ const STAT_COLUMNS: Array<[keyof CounsellorStats, string]> = [
   ["conversionRate", "Conversion %"],
 ];
 
-// Counsellors: create accounts (they set their own password from an emailed link), edit, activate or
-// deactivate them, and see each counsellor's work. Enquiries are assigned from the enquiry pages.
+// Counsellors: only an admin creates these accounts (with a temporary password shown once, or an emailed
+// set-password link), edits, activates, deactivates or deletes them, and sees each counsellor's work. Enquiries are assigned from the enquiry pages.
 export default function AdminCounsellors() {
   const [range, setRange] = useState({ from: "", to: "" });
   const qs = new URLSearchParams(Object.entries(range).filter(([, v]) => v).map(([k, v]) => [k, k === "from" ? `${v}T00:00:00+05:30` : `${v}T23:59:59+05:30`])).toString();
@@ -33,13 +34,19 @@ export default function AdminCounsellors() {
   const [flash, setFlash] = useState<{ tone: "success" | "error"; text: string } | null>(null);
   const [editing, setEditing] = useState<{ id: string; name: string; mobile: string } | null>(null);
 
+  const [fresh, setFresh] = useState<{ email: string; password: string; expiresAt: string } | null>(null);
+  const [copied, setCopied] = useState(false);
+
   async function create(e: FormEvent) {
     e.preventDefault();
     setErrors({});
     setFlash(null);
+    setFresh(null);
+    setCopied(false);
     try {
-      const u = await apiPost<User>("/admin/team/counsellors", { name: form.name.trim(), email: form.email.trim(), ...(form.mobile.trim() && { mobile: form.mobile.trim() }) });
-      setFlash({ tone: "success", text: `${u.name} was added. They choose their password from the email link (valid 72 hours).` });
+      const u = await apiPost<Created>("/admin/team/counsellors", { name: form.name.trim(), email: form.email.trim(), ...(form.mobile.trim() && { mobile: form.mobile.trim() }) });
+      setFlash({ tone: "success", text: `${u.name} was added. We emailed them a link to choose their own password.` });
+      setFresh({ email: u.email, password: u.temporaryPassword, expiresAt: u.temporaryPasswordExpiresAt });
       setForm({ name: "", email: "", mobile: "" });
       list.reload();
     } catch (err) {
@@ -79,15 +86,32 @@ export default function AdminCounsellors() {
             <Button type="submit" variant="gold">
               Add counsellor
             </Button>
-            <p className="mt-2 text-xs text-muted">
-              Or give them an invitation code from{" "}
-              <Link href="/admin/team" className="underline">
-                Administrators
-              </Link>{" "}
-              so they can sign up themselves.
-            </p>
+            <p className="mt-2 text-xs text-muted">Counsellors cannot sign themselves up. You get a temporary password to hand over, and they must choose their own at first sign-in.</p>
           </div>
         </form>
+        {fresh && (
+          <div className="mt-4">
+            <Alert tone="success" title={`Temporary password for ${fresh.email} (shown only once)`}>
+              <span className="mt-1 flex flex-wrap items-center gap-2">
+                <code className="rounded-lg bg-surface px-3 py-1.5 font-mono text-base font-semibold tracking-wider">{fresh.password}</code>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={async () => {
+                    await navigator.clipboard?.writeText(fresh.password);
+                    setCopied(true);
+                  }}
+                >
+                  {copied ? "Copied" : "Copy password"}
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setFresh(null)}>
+                  Hide
+                </Button>
+              </span>
+              <span className="mt-1 block text-xs">Send it privately. It works until {fmtDate(fresh.expiresAt)} and must be replaced at first sign-in. It cannot be shown again.</span>
+            </Alert>
+          </div>
+        )}
       </Card>
       <Card>
         <div className="flex flex-wrap items-end justify-between gap-3">
@@ -179,6 +203,17 @@ export default function AdminCounsellors() {
                             Activate
                           </Button>
                         )}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-danger"
+                          onClick={() =>
+                            window.confirm(`Delete ${c.name}'s account? This cannot be undone. They are signed out at once, and their open enquiries and callback requests become unassigned.`) &&
+                            void run(() => apiDelete(`/admin/team/counsellors/${c.id}`), `${c.name}'s account was deleted.`)
+                          }
+                        >
+                          Delete
+                        </Button>
                       </span>
                     </td>
                   </tr>

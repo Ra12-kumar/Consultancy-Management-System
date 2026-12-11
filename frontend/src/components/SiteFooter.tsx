@@ -5,7 +5,7 @@ import SocialLinks from "@/features/content/SocialLinks";
 const columns = [
   { title: "Explore", links: [["/colleges", "Colleges"], ["/courses", "Courses"], ["/scholarships", "Scholarships"], ["/admission-process", "Admission process"]] },
   { title: "Students", links: [["/register", "Create an account"], ["/login", "Sign in"], ["/student", "Student dashboard"], ["/faq", "FAQ"]] },
-  { title: "Company", links: [["/about", "About us"], ["/privacy", "Privacy policy"], ["/terms", "Terms and conditions"]] },
+  { title: "Company", links: [["/about", "About us"], ["/privacy", "Privacy policy"], ["/terms", "Terms and conditions"], ["/cookies", "Cookie policy"]] },
 ] as const;
 
 export default function SiteFooter() {
@@ -13,9 +13,8 @@ export default function SiteFooter() {
     <footer className="mt-auto bg-navy text-white/85">
       <div className="mx-auto grid max-w-7xl gap-8 px-4 py-12 sm:grid-cols-2 sm:px-6 lg:grid-cols-4">
         <div>
-          <p className="text-lg font-bold text-white">
-            Udaan
-          </p>
+          {/* eslint-disable-next-line @next/next/no-img-element -- local logo */}
+          <img src="/udan/udpath-logo.png" alt="UddanPath Consultancy" width={1536} height={1024} className="h-16 w-auto rounded-lg" />
           <p className="mt-2 text-sm text-white/70">Guidance for higher-education admissions across India: colleges, courses, fees and scholarships.</p>
           <SocialLinks tone="dark" />
         </div>

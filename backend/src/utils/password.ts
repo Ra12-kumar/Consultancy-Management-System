@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import argon2 from 'argon2';
 
 // Argon2id with OWASP-recommended cost (19 MiB, 2 iterations).
@@ -11,6 +12,15 @@ export async function verifyPassword(hash: string | null | undefined, password: 
     return await argon2.verify(hash, password);
   } catch {
     return false;
+  }
+}
+
+// A random temporary password (about 90 bits) without look-alike characters, which meets the password rules.
+const TEMP_ALPHABET = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789';
+export function generateTemporaryPassword(length = 16) {
+  for (;;) {
+    const value = Array.from({ length }, () => TEMP_ALPHABET[crypto.randomInt(TEMP_ALPHABET.length)]).join('');
+    if (/[A-Za-z]/.test(value) && /\d/.test(value)) return value;
   }
 }
 

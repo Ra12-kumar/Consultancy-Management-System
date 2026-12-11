@@ -1,5 +1,5 @@
-import mongoose from 'mongoose';
-import { AuthTokenModel, type TokenType } from '../models/AuthToken.js';
+import { prisma } from '../config/database.js';
+import type { TokenType } from '../models/AuthToken.js';
 import { hashToken, newToken } from '../utils/crypto.js';
 
 const LIFETIME_MS: Record<TokenType, number> = {
@@ -10,24 +10,33 @@ const LIFETIME_MS: Record<TokenType, number> = {
   mfa_challenge: 5 * 60_000,
 };
 
+// Cancels this user's unused tokens of the given types, so links already sent stop working.
+export async function cancelTokens(userId: string, types: TokenType[]) {
+  await prisma.authToken.updateMany({ where: { userId, type: { in: types }, usedAt: null }, data: { usedAt: new Date() } });
+}
+
 // Issues a new single-use token and cancels any earlier unused one of the same type for this user.
 export async function issueToken(userId: string, type: TokenType) {
   const now = new Date();
-  await AuthTokenModel.updateMany({ user: userId, type, usedAt: null }, { $set: { usedAt: now } });
+  await cancelTokens(userId, [type]);
   const token = newToken(32);
-  const doc = await AuthTokenModel.create({ user: userId, type, tokenHash: hashToken(token), expiresAt: new Date(now.getTime() + LIFETIME_MS[type]) });
-  return { token, id: String(doc._id) };
+  const doc = await prisma.authToken.create({ data: { userId, type, tokenHash: hashToken(token), expiresAt: new Date(now.getTime() + LIFETIME_MS[type]) } });
+  return { token, id: doc.id };
 }
 
 // Checks a token without using it up (for steps that may be retried, like a mistyped authenticator code).
-export async function peekToken(token: string, type: TokenType): Promise<mongoose.Types.ObjectId | null> {
-  const doc = await AuthTokenModel.findOne({ tokenHash: hashToken(token), type, usedAt: null, expiresAt: { $gt: new Date() } }).lean();
-  return doc ? (doc.user as mongoose.Types.ObjectId) : null;
+export async function peekToken(token: string, type: TokenType): Promise<string | null> {
+  const doc = await prisma.authToken.findFirst({ where: { tokenHash: hashToken(token), type, usedAt: null, expiresAt: { gt: new Date() } }, select: { userId: true } });
+  return doc?.userId ?? null;
 }
 
-// Uses a token exactly once (atomic). Returns the user id, or null for unknown, used or expired tokens.
-export async function consumeToken(token: string, type: TokenType): Promise<mongoose.Types.ObjectId | null> {
+// Uses a token exactly once (atomic: one conditional UPDATE). Returns the user id, or null for unknown, used or
+// expired tokens.
+export async function consumeToken(token: string, type: TokenType): Promise<string | null> {
   const now = new Date();
-  const doc = await AuthTokenModel.findOneAndUpdate({ tokenHash: hashToken(token), type, usedAt: null, expiresAt: { $gt: now } }, { $set: { usedAt: now } }, { new: true }).lean();
-  return doc ? (doc.user as mongoose.Types.ObjectId) : null;
+  const rows = await prisma.$queryRaw<Array<{ userId: string }>>`
+    UPDATE auth_tokens SET "usedAt" = ${now}, "updatedAt" = ${now}
+    WHERE "tokenHash" = ${hashToken(token)} AND type = ${type} AND "usedAt" IS NULL AND "expiresAt" > ${now}
+    RETURNING "userId"`;
+  return rows[0]?.userId ?? null;
 }

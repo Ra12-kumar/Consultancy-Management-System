@@ -11,6 +11,7 @@ import { useApiData } from "@/hooks/useApiData";
 import { api, apiGet } from "@/services/api";
 import { counsellorChrome } from "./chrome";
 import CounsellorLoading from "./CounsellorLoading";
+import FirstPassword from "./FirstPassword";
 
 // Counsellor workspace frame from the client design ("Counsellor Dashboard"): a deep-purple side panel with the
 // counsellor's card, sections with live counts and a "Browse courses" prompt; a top bar with the page title,
@@ -61,8 +62,10 @@ export default function CounsellorWorkspaceShell({ children }: { children: React
   const [q, setQ] = useState("");
   const search = useRef<HTMLInputElement>(null);
   const isCounsellor = user?.role === "counsellor";
-  const summary = useApiData((signal) => (isCounsellor ? apiGet<Summary>("/counsellor/summary", { signal }) : Promise.resolve(null)), [isCounsellor, pathname]);
-  const leads = useApiData(async (signal) => (isCounsellor ? ((await api<unknown[]>("GET", "/counsellor/callback-leads?status=new&limit=1", { signal })).meta as { new?: number } | undefined)?.new ?? 0 : 0), [isCounsellor, pathname]);
+  // While the temporary password is still in use the server refuses everything else, so nothing else is asked for.
+  const ready = isCounsellor && !user?.mustChangePassword;
+  const summary = useApiData((signal) => (ready ? apiGet<Summary>("/counsellor/summary", { signal }) : Promise.resolve(null)), [ready, pathname]);
+  const leads = useApiData(async (signal) => (ready ? ((await api<unknown[]>("GET", "/counsellor/callback-leads?status=new&limit=1", { signal })).meta as { new?: number } | undefined)?.new ?? 0 : 0), [ready, pathname]);
   const counts = { open: summary.data?.assignedOpen ?? 0, callbacks: leads.data ?? 0 };
 
   useEffect(() => {
@@ -95,6 +98,8 @@ export default function CounsellorWorkspaceShell({ children }: { children: React
     );
   }
 
+  if (user.mustChangePassword) return <FirstPassword />;
+
   const current = `${pathname}${params.get("quick") ? `?quick=${params.get("quick")}` : ""}`;
   const isActive = (href: string) => (!href.includes("#") && href === current) || (href === "/counsellor/enquiries" && pathname.startsWith("/counsellor/enquiries/"));
   const [title, subtitle] = TITLES[pathname] ?? TITLES["/counsellor/enquiries"]!;
@@ -105,14 +110,8 @@ export default function CounsellorWorkspaceShell({ children }: { children: React
 
   const sidebar = (
     <div className="flex h-full flex-col bg-[radial-gradient(120%_60%_at_0%_0%,#4c2fb8_0%,transparent_60%),linear-gradient(180deg,#2a1872_0%,#1d1157_55%,#150c40_100%)] text-white">
-      <Link href="/counsellor" className="flex items-center gap-3 px-5 pt-6 pb-5 focus-visible:outline-none" aria-label="Udaan counsellor dashboard">
-        <span className="flex size-10 items-center justify-center rounded-xl bg-white/10 ring-1 ring-white/15">
-          <img src="/udan/flight-mark-light.svg" alt="" width={24} height={23} />
-        </span>
-        <span className="leading-tight">
-          <span className="block text-xl font-bold tracking-tight">Udaan</span>
-          <span className="block text-[11px] text-violet-200/80">Education Consultancy</span>
-        </span>
+      <Link href="/counsellor" className="flex items-center gap-3 px-5 pt-6 pb-5 focus-visible:outline-none" aria-label="UddanPath Consultancy counsellor dashboard">
+        <img src="/udan/udpath-logo.png" alt="UddanPath Consultancy" width={1536} height={1024} className="h-14 w-auto rounded-lg" />
       </Link>
       <div className="mx-4 flex items-center gap-3 rounded-2xl bg-white/[0.07] p-3 ring-1 ring-white/10">
         <span className="relative">

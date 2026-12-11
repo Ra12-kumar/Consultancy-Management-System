@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
+import { env } from '../config/env.js';
 import type { Permission, Role } from '../models/User.js';
 import { sessionUser } from '../services/session.service.js';
 import { ApiError } from '../utils/ApiError.js';
@@ -11,6 +12,8 @@ export type AuthUser = {
   permissions: Permission[];
   emailVerified: boolean;
   sessionId: string;
+  // An admin who must turn on two-step sign-in first; until then they hold no permissions.
+  mfaSetupRequired: boolean;
 };
 
 declare module 'express-serve-static-core' {
@@ -19,17 +22,23 @@ declare module 'express-serve-static-core' {
   }
 }
 
+// All that an account with a temporary password may do until it has chosen its own.
+const BEFORE_PASSWORD_CHANGE = new Set(['/api/auth/me', '/api/auth/change-password', '/api/auth/logout', '/api/auth/logout-all']);
+
 // Requires a valid session cookie. The user (and role) always come from the database, never the request.
 export async function authenticate(req: Request, _res: Response, next: NextFunction) {
   const found = await sessionUser(req);
   if (!found) return next(ApiError.unauthorized('Please sign in to continue'));
   const u = found.user;
+  if (u.mustChangePassword && !BEFORE_PASSWORD_CHANGE.has(`${req.baseUrl}${req.path}`)) return next(new ApiError(403, 'PASSWORD_CHANGE_REQUIRED', 'Choose your own password to continue.'));
+  const mfaSetupRequired = env.ADMIN_MFA_REQUIRED && u.role === 'admin' && !u.mfaEnabled;
   req.user = {
-    id: String(u._id),
+    id: u.id,
     name: u.name,
     email: u.email,
     role: u.role as Role,
-    permissions: (u.role === 'admin' ? u.permissions : []) as Permission[],
+    permissions: (u.role === 'admin' && !mfaSetupRequired ? u.permissions : []) as Permission[],
+    mfaSetupRequired,
     emailVerified: Boolean(u.emailVerifiedAt),
     sessionId: found.sessionId,
   };
@@ -43,6 +52,11 @@ export function requireRole(...roles: Role[]) {
     return next();
   };
   return Object.assign(mw, { openapi: { roles } });
+}
+
+export function requireAdminMfa(req: Request, _res: Response, next: NextFunction) {
+  if (req.user?.mfaSetupRequired) return next(new ApiError(403, 'MFA_SETUP_REQUIRED', 'Turn on two-step sign-in (Admin > Settings) to use admin functions.'));
+  return next();
 }
 
 // Admin with a specific permission (least privilege).

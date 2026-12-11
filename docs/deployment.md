@@ -29,6 +29,9 @@ The web app sets these security headers on every page: CSP, `X-Frame-Options: DE
 ## With Docker (recommended)
 ```bash
 cp .env.example .env.production      # then fill in the production values above
+# The web image fixes its /api proxy target when it is built (build argument API_INTERNAL_URL, default
+# http://api:5100). Set FRONTEND_URL for the web service so robots.txt and the sitemap use your domain:
+#   export FRONTEND_URL=https://your-domain.in
 docker compose build
 docker compose up -d
 docker compose logs -f api           # look for "SMTP login accepted"
@@ -51,12 +54,7 @@ For the standalone web server, copy `frontend/.next/static` to `.next/standalone
 Run these in order, each once, after deploying the new code: `npm run migrate:stage2` (after `seed:catalog` if you use the catalogue seed), then `migrate:stage3`, then `migrate:stage5`. Each is safe to run again; none deletes data.
 
 ## Backups
-- **Database:** take a nightly dump and keep at least 14 days off the server.
-  ```bash
-  docker compose exec -T mongo mongodump --db education_consultancy --archive --gzip > backup-$(date +%F).archive.gz
-  # restore (to an empty database only):
-  docker compose exec -T mongo mongorestore --archive --gzip --nsInclude 'education_consultancy.*' < backup-YYYY-MM-DD.archive.gz
-  ```
+- **Database (Neon):** Neon keeps point-in-time restore history; its length depends on the plan and is short on the free plan. For longer retention also take a nightly `pg_dump` using the direct connection, kept encrypted off the server for at least 14 days. Restore only into a new, empty database or Neon branch.
 - **Uploads:** back up the `ec_uploads` volume (photos and student documents) with the same retention. It contains personal data: encrypt the backups.
 - **Restore test:** restore into a separate staging stack regularly to prove the backups work.
 
@@ -73,4 +71,4 @@ Run these in order, each once, after deploying the new code: `npm run migrate:st
 - [ ] Upgrading an older database: `npm run migrate:stage7` (after `migrate:stage5`).
 - [ ] Privacy policy and terms pages reviewed by the business (the current text is a placeholder).
 - [ ] Backups scheduled and one restore tested.
-- [ ] Rate limits: these are per process. Running more than one API instance needs a shared store (for example Redis with `rate-limit-redis`), which is not included yet.
+- [ ] Rate limits: set `REDIS_URL` when running more than one API instance, so the counters are shared.

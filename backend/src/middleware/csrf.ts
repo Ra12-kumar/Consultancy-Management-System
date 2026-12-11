@@ -5,11 +5,13 @@ import { ApiError } from '../utils/ApiError.js';
 
 const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-// CSRF defence for cookie-authenticated writes (alongside SameSite=Lax cookies): a browser always sends Origin
-// (or at least Referer) on cross-site POST/PUT/PATCH/DELETE, so a write that carries the session cookie must
-// come from one of our own origins. Requests without the cookie (sign-up, sign-in) are not affected.
+// CSRF defence for writes (alongside SameSite=Lax cookies): a browser always sends Origin (or at least Referer)
+// on cross-site POST/PUT/PATCH/DELETE. A write that carries the session cookie must come from one of our own
+// origins. Without the cookie (sign-up, sign-in) a foreign Origin is still refused, so another site cannot sign a
+// visitor in to an account of its choosing; callers that send no Origin (server-to-server) are allowed.
 export function csrfGuard(req: Request, _res: Response, next: NextFunction) {
-  if (SAFE.has(req.method) || !req.cookies?.[SESSION_COOKIE]) return next();
+  if (SAFE.has(req.method)) return next();
+  if (!req.cookies?.[SESSION_COOKIE] && !req.get('origin')) return next();
   const origin = req.get('origin') ?? (() => {
     try {
       return new URL(req.get('referer') ?? '').origin;

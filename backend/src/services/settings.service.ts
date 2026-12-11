@@ -1,24 +1,24 @@
 import type { Request } from 'express';
-import mongoose from 'mongoose';
-import { AnnouncementModel, ContentPageModel, EmailTemplateOverrideModel, SiteSettingsModel, type AUDIENCES, type PAGE_SLUGS } from '../models/Content.js';
-import { EnquiryModel, FINISHED_STATUSES } from '../models/Enquiry.js';
-import { UserModel } from '../models/User.js';
+import { prisma, type Prisma } from '../config/database.js';
+import type { AUDIENCES, PAGE_SLUGS } from '../models/Content.js';
+import { FINISHED_STATUSES } from '../models/Enquiry.js';
+import { isObjectId, newId } from '../utils/ids.js';
 import { ApiError } from '../utils/ApiError.js';
 import { logger } from '../utils/logger.js';
 import { actorFrom, audit } from './audit.service.js';
 import { pageMeta } from './catalog.service.js';
 import { renderEmail, setTemplateOverrides, type TemplateName } from './emailTemplates.js';
-import { frontendLink, oid, safeEmail } from './enquiryShared.js';
+import { frontendLink, safeEmail } from './enquiryShared.js';
 
-type Lean = Record<string, any> & { _id: mongoose.Types.ObjectId }; // eslint-disable-line @typescript-eslint/no-explicit-any
+type Lean = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 // ---- Organisation details (shown on the contact page and in the footer) ----
 
 const ORG_DEFAULTS = { name: '', supportEmail: '', supportPhone: '', whatsapp: '', address: '', officeHours: '', instagram: '', facebook: '', contactPerson: '', mapsUrl: '', linkedin: '', youtube: '', x: '' };
 
 export async function getSiteSettings() {
-  const s = await SiteSettingsModel.findById('site').lean();
-  return { organisation: { ...ORG_DEFAULTS, ...(s?.organisation ?? {}) }, crm: { autoAssign: Boolean(s?.crm?.autoAssign) }, updatedAt: s?.updatedAt ?? null };
+  const s = await prisma.siteSettings.findUnique({ where: { id: 'site' } });
+  return { organisation: { ...ORG_DEFAULTS, ...((s?.organisation as Partial<typeof ORG_DEFAULTS> | undefined) ?? {}) }, crm: { autoAssign: Boolean(s?.crmAutoAssign) }, updatedAt: s?.updatedAt ?? null };
 }
 
 // What visitors may see (no internal settings).
@@ -28,9 +28,13 @@ export async function publicSiteSettings() {
 }
 
 export async function updateSiteSettings(organisation: Partial<typeof ORG_DEFAULTS> = {}, req: Request, crm?: { autoAssign?: boolean }) {
-  const set: Record<string, unknown> = Object.fromEntries(Object.entries(organisation).map(([k, v]) => [`organisation.${k}`, v]));
-  if (crm?.autoAssign !== undefined) set['crm.autoAssign'] = crm.autoAssign;
-  await SiteSettingsModel.updateOne({ _id: 'site' }, { $set: { ...set, updatedBy: oid(req.user!.id) } }, { upsert: true, runValidators: true });
+  // Only the fields sent change; the row is locked so two admins saving at once do not overwrite each other.
+  await prisma.$transaction(async (tx) => {
+    const rows = await tx.$queryRaw<Array<{ organisation: Record<string, string> }>>`SELECT organisation FROM site_settings WHERE id = 'site' FOR UPDATE`;
+    const merged = { ...(rows[0]?.organisation ?? {}), ...organisation };
+    const data = { organisation: merged, ...(crm?.autoAssign !== undefined && { crmAutoAssign: crm.autoAssign }), updatedById: req.user!.id };
+    await tx.siteSettings.upsert({ where: { id: 'site' }, update: data, create: { id: 'site', ...data } });
+  });
   await audit(actorFrom(req), 'settings.organisation_updated', { type: 'settings', id: 'site' }, req, { fields: [...Object.keys(organisation), ...(crm ? Object.keys(crm).map((k) => `crm.${k}`) : [])] });
   return getSiteSettings();
 }
@@ -60,22 +64,22 @@ export const TEMPLATE_CATALOG: Array<{ template: TemplateName; label: string; sa
 
 export async function loadTemplateOverrides() {
   try {
-    setTemplateOverrides((await EmailTemplateOverrideModel.find().lean()).map((o) => ({ template: o.template, subject: o.subject, intro: o.intro })));
+    setTemplateOverrides((await prisma.emailTemplateOverride.findMany()).map((o) => ({ template: o.template, subject: o.subject, intro: o.intro })));
   } catch (err) {
     logger.error({ err: { message: (err as Error).message } }, 'Could not load email template customisations');
   }
 }
 
 export async function listTemplates() {
-  const saved = new Map((await EmailTemplateOverrideModel.find().lean()).map((o) => [o.template, o]));
+  const saved = new Map((await prisma.emailTemplateOverride.findMany()).map((o) => [o.template, o]));
   return TEMPLATE_CATALOG.map((t) => ({ template: t.template, label: t.label, subject: saved.get(t.template)?.subject ?? '', intro: saved.get(t.template)?.intro ?? '', customised: saved.has(t.template), preview: renderEmail(t.template, t.sample) }));
 }
 
 export async function saveTemplate(template: string, input: { subject: string; intro: string }, req: Request) {
   const entry = TEMPLATE_CATALOG.find((t) => t.template === template);
   if (!entry) throw ApiError.notFound('Template not found');
-  if (!input.subject && !input.intro) await EmailTemplateOverrideModel.deleteOne({ template });
-  else await EmailTemplateOverrideModel.updateOne({ template }, { $set: { ...input, updatedBy: oid(req.user!.id) } }, { upsert: true });
+  if (!input.subject && !input.intro) await prisma.emailTemplateOverride.deleteMany({ where: { template } });
+  else await prisma.emailTemplateOverride.upsert({ where: { template }, update: { ...input, updatedById: req.user!.id }, create: { template, ...input, updatedById: req.user!.id } });
   await loadTemplateOverrides();
   await audit(actorFrom(req), 'settings.email_template_updated', { type: 'email_template', id: template }, req, { reset: !input.subject && !input.intro });
   return { template, subject: input.subject, intro: input.intro, preview: renderEmail(entry.template, entry.sample) };
@@ -96,31 +100,33 @@ const toPage = (p: Lean, admin = false) => ({
 });
 
 export async function publicPage(slug: Slug) {
-  const p = (await ContentPageModel.findOne({ slug, status: 'published' }).lean()) as Lean | null;
+  const p = (await prisma.contentPage.findFirst({ where: { slug, status: 'published' } })) as Lean | null;
   if (!p) throw ApiError.notFound('Page not set up yet');
   return toPage(p);
 }
 
 export async function adminPages() {
-  const pages = new Map(((await ContentPageModel.find().lean()) as Lean[]).map((p) => [p.slug, p]));
-  return (['about', 'faq', 'privacy', 'terms', 'admission-process', 'contact'] as Slug[]).map((slug) => (pages.has(slug) ? toPage(pages.get(slug)!, true) : { slug, title: '', intro: '', body: '', faqs: [], updatedAt: null, status: 'default', revisions: [] }));
+  const pages = new Map(((await prisma.contentPage.findMany()) as Lean[]).map((p) => [p.slug, p]));
+  return (['about', 'faq', 'privacy', 'terms', 'cookies', 'admission-process', 'contact'] as Slug[]).map((slug) => (pages.has(slug) ? toPage(pages.get(slug)!, true) : { slug, title: '', intro: '', body: '', faqs: [], updatedAt: null, status: 'default', revisions: [] }));
 }
 
 // Saves a page; the previous version goes to the (bounded) revision list.
 export async function savePage(slug: Slug, input: PageInput, req: Request) {
-  const before = (await ContentPageModel.findOne({ slug }).lean()) as Lean | null;
-  const revision = before ? { title: before.title, intro: before.intro, body: before.body, faqs: before.faqs, savedAt: before.updatedAt, savedBy: before.updatedBy } : null;
-  const updated = await ContentPageModel.findOneAndUpdate(
-    { slug },
-    { $set: { ...input, status: 'published', updatedBy: oid(req.user!.id) }, ...(revision && { $push: { revisions: { $each: [revision], $position: 0, $slice: 20 } } }) },
-    { upsert: true, new: true, runValidators: true },
-  ).lean();
+  // The previous version goes first in the list of (at most 20) revisions; the row is locked while saving.
+  const updated = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM content_pages WHERE slug = ${slug} FOR UPDATE`;
+    const before = await tx.contentPage.findUnique({ where: { slug } });
+    const revision = before ? { _id: newId(), title: before.title, intro: before.intro, body: before.body, faqs: before.faqs, savedAt: before.updatedAt.toISOString(), savedBy: before.updatedById } : null;
+    const revisions = [...(revision ? [revision] : []), ...((before?.revisions as unknown[]) ?? [])].slice(0, 20) as Prisma.InputJsonValue;
+    const data = { ...input, faqs: input.faqs as Prisma.InputJsonValue, status: 'published', updatedById: req.user!.id, revisions };
+    return tx.contentPage.upsert({ where: { slug }, update: data, create: { slug, ...data } });
+  });
   await audit(actorFrom(req), 'content.page_saved', { type: 'page', id: slug }, req);
   return toPage(updated as Lean, true);
 }
 
 export async function restoreRevision(slug: Slug, revisionId: string, req: Request) {
-  const p = (await ContentPageModel.findOne({ slug }).lean()) as Lean | null;
+  const p = (await prisma.contentPage.findUnique({ where: { slug } })) as Lean | null;
   const r = p?.revisions?.find((x: Lean) => String(x._id) === revisionId);
   if (!r) throw ApiError.notFound('Version not found');
   return savePage(slug, { title: r.title, intro: r.intro, body: r.body, faqs: r.faqs ?? [] }, req);
@@ -128,7 +134,7 @@ export async function restoreRevision(slug: Slug, revisionId: string, req: Reque
 
 // Back to the built-in text (the page document is removed; history stays in the audit log).
 export async function resetPage(slug: Slug, req: Request) {
-  await ContentPageModel.deleteOne({ slug });
+  await prisma.contentPage.deleteMany({ where: { slug } });
   await audit(actorFrom(req), 'content.page_reset', { type: 'page', id: slug }, req);
   return { slug, reset: true };
 }
@@ -137,50 +143,51 @@ export async function resetPage(slug: Slug, req: Request) {
 
 type Audience = (typeof AUDIENCES)[number];
 const MAX_RECIPIENTS = 5000;
-const active = (now = new Date()) => ({ status: 'active', startsAt: { $lte: now }, $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] });
-const toAnnouncement = (a: Lean) => ({ id: String(a._id), title: a.title, body: a.body, audience: a.audience, sendEmail: a.sendEmail, startsAt: a.startsAt, expiresAt: a.expiresAt ?? null, status: a.status, emailedCount: a.emailedCount, createdAt: a.createdAt });
+const active = (now = new Date()): Prisma.AnnouncementWhereInput => ({ status: 'active', startsAt: { lte: now }, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] });
+const toAnnouncement = (a: Lean) => ({ id: a.id, title: a.title, body: a.body, audience: a.audience, sendEmail: a.sendEmail, startsAt: a.startsAt, expiresAt: a.expiresAt ?? null, status: a.status, emailedCount: a.emailedCount, createdAt: a.createdAt });
 
 async function recipients(audience: Audience) {
-  const filter: Record<string, unknown> = { role: 'student', status: 'active', anonymisedAt: null };
-  if (audience === 'students_verified' || audience === 'students_open_enquiry') filter.emailVerifiedAt = { $ne: null };
-  if (audience === 'students_open_enquiry') filter._id = { $in: await EnquiryModel.distinct('student', { status: { $nin: FINISHED_STATUSES } }) };
-  return UserModel.find(filter).select('name email').limit(MAX_RECIPIENTS + 1).lean();
+  const where: Prisma.UserWhereInput = { role: 'student', status: 'active', anonymisedAt: null };
+  if (audience === 'students_verified' || audience === 'students_open_enquiry') where.emailVerifiedAt = { not: null };
+  if (audience === 'students_open_enquiry') where.enquiries = { some: { status: { notIn: FINISHED_STATUSES } } };
+  return prisma.user.findMany({ where, select: { id: true, name: true, email: true }, orderBy: { id: 'asc' }, take: MAX_RECIPIENTS + 1 });
 }
 
 export async function createAnnouncement(input: { title: string; body: string; audience: Audience; sendEmail: boolean; expiresAt: Date | null }, req: Request) {
   if (input.audience === 'public' && input.sendEmail) throw new ApiError(422, 'VALIDATION_ERROR', 'Website banners are not emailed', [{ field: 'sendEmail', message: 'Website banners are not emailed' }]);
   const list = input.sendEmail ? await recipients(input.audience) : [];
   if (list.length > MAX_RECIPIENTS) throw new ApiError(422, 'TOO_MANY_RECIPIENTS', `More than ${MAX_RECIPIENTS} recipients. Narrow the audience.`);
-  const a = await AnnouncementModel.create({ ...input, createdBy: oid(req.user!.id) });
+  const a = await prisma.announcement.create({ data: { ...input, createdById: req.user!.id } });
   for (const u of list) {
-    await safeEmail({ to: u.email, template: 'announcement', params: { name: u.name, title: input.title, body: input.body, link: frontendLink('/student') }, dedupeKey: `announce:${String(a._id)}:${String(u._id)}` });
+    await safeEmail({ to: u.email, template: 'announcement', params: { name: u.name, title: input.title, body: input.body, link: frontendLink('/student') }, dedupeKey: `announce:${a.id}:${u.id}` });
   }
-  await AnnouncementModel.updateOne({ _id: a._id }, { $set: { emailedCount: list.length } });
-  await audit(actorFrom(req), 'content.announcement_created', { type: 'announcement', id: String(a._id) }, req, { audience: input.audience, emailed: list.length });
-  return { ...toAnnouncement(a.toObject() as Lean), emailedCount: list.length };
+  await prisma.announcement.update({ where: { id: a.id }, data: { emailedCount: list.length } });
+  await audit(actorFrom(req), 'content.announcement_created', { type: 'announcement', id: a.id }, req, { audience: input.audience, emailed: list.length });
+  return { ...toAnnouncement(a), emailedCount: list.length };
 }
 
 export async function adminAnnouncements({ page, limit }: { page: number; limit: number }) {
-  const [items, total] = await Promise.all([AnnouncementModel.find().sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(), AnnouncementModel.countDocuments()]);
-  return { items: (items as Lean[]).map(toAnnouncement), meta: pageMeta(page, limit, total) };
+  const [items, total] = await Promise.all([prisma.announcement.findMany({ orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: (page - 1) * limit, take: limit }), prisma.announcement.count()]);
+  return { items: items.map(toAnnouncement), meta: pageMeta(page, limit, total) };
 }
 
 export async function withdrawAnnouncement(id: string, req: Request) {
-  const a = await AnnouncementModel.findByIdAndUpdate(id, { $set: { status: 'withdrawn' } }, { new: true }).lean();
-  if (!a) throw ApiError.notFound('Announcement not found');
+  const r = isObjectId(id) ? await prisma.announcement.updateMany({ where: { id }, data: { status: 'withdrawn' } }) : { count: 0 };
+  if (!r.count) throw ApiError.notFound('Announcement not found');
+  const a = await prisma.announcement.findUnique({ where: { id } });
   await audit(actorFrom(req), 'content.announcement_withdrawn', { type: 'announcement', id }, req);
   return toAnnouncement(a as Lean);
 }
 
 export async function publicBanners() {
-  return ((await AnnouncementModel.find({ ...active(), audience: 'public' }).sort({ startsAt: -1 }).limit(3).lean()) as Lean[]).map((a) => ({ id: String(a._id), title: a.title, body: a.body }));
+  return (await prisma.announcement.findMany({ where: { ...active(), audience: 'public' }, orderBy: [{ startsAt: 'desc' }, { id: 'desc' }], take: 3 })).map((a) => ({ id: a.id, title: a.title, body: a.body }));
 }
 
 // The announcements a signed-in student should see on their dashboard.
 export async function myAnnouncements(req: Request) {
-  const user = await UserModel.findById(req.user!.id).select('emailVerifiedAt').lean();
+  const user = await prisma.user.findUnique({ where: { id: req.user!.id }, select: { emailVerifiedAt: true } });
   const audiences: Audience[] = ['students_all'];
   if (user?.emailVerifiedAt) audiences.push('students_verified');
-  if (await EnquiryModel.exists({ student: req.user!.id, status: { $nin: FINISHED_STATUSES } })) audiences.push('students_open_enquiry');
-  return ((await AnnouncementModel.find({ ...active(), audience: { $in: audiences } }).sort({ startsAt: -1 }).limit(10).lean()) as Lean[]).map((a) => ({ id: String(a._id), title: a.title, body: a.body, startsAt: a.startsAt }));
+  if (await prisma.enquiry.findFirst({ where: { studentId: req.user!.id, status: { notIn: FINISHED_STATUSES } }, select: { id: true } })) audiences.push('students_open_enquiry');
+  return (await prisma.announcement.findMany({ where: { ...active(), audience: { in: audiences } }, orderBy: [{ startsAt: 'desc' }, { id: 'desc' }], take: 10 })).map((a) => ({ id: a.id, title: a.title, body: a.body, startsAt: a.startsAt }));
 }

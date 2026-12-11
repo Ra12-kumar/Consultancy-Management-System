@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { CourseModel } from '../src/models/Course.js';
+import { prisma } from '../src/config/database.js';
 import { buildColleges, offersTeacherCourse, setExplorerClient } from '../src/services/collegeExplorer.service.js';
 import { client, useTestDb } from './helpers.js';
 
@@ -66,7 +66,7 @@ describe('college finder', () => {
   });
 
   it('a course link selects its branch', async () => {
-    await CourseModel.create({ name: 'B.Tech / B.E.', slug: 'btech-be', level: 'ug', category: 'Engineering' });
+    await prisma.course.create({ data: { name: 'B.Tech / B.E.', slug: 'btech-be', level: 'ug', category: 'Engineering' } });
     const res = await client().get('/api/colleges/explore?course=btech-be');
     expect(res.body.data).toMatchObject({ branch: 'engineering', total: 2 });
   });

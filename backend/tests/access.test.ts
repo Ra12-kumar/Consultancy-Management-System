@@ -1,9 +1,8 @@
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
-import { AuditLogModel } from '../src/models/AuditLog.js';
-import { UserModel } from '../src/models/User.js';
+import { prisma } from '../src/config/database.js';
 import { bootstrapFirstAdmin } from '../src/services/admin.service.js';
-import { app, createAdmin, registerStudent, tokenFromEmail, useTestDb, client, PASSWORD } from './helpers.js';
+import { app, createAdmin, createLimitedAdmin, registerStudent, useTestDb } from './helpers.js';
 
 useTestDb();
 
@@ -38,7 +37,7 @@ describe('student data', () => {
     expect((await c.patch('/api/students/me', { role: 'admin' })).status).toBe(422);
     expect((await c.patch('/api/students/me', { email: 'x@example.com' })).status).toBe(422);
     expect((await c.patch('/api/students/me', { name: 'Priya S', mobile: '9876500000' })).body.data).toMatchObject({ name: 'Priya S', mobile: '+919876500000', role: 'student' });
-    expect((await UserModel.findById(id).lean())!.role).toBe('student');
+    expect((await prisma.user.findUnique({ where: { id } }))!.role).toBe('student');
   });
 
   it('a student cannot read another student’s record (looks like it does not exist)', async () => {
@@ -80,27 +79,25 @@ describe('administrators', () => {
 
   it('least privilege: missing permissions are refused; admins cannot change their own permissions or grant ones they lack', async () => {
     const boss = await createAdmin();
-    // Boss invites a limited admin (email-only viewer).
-    const invited = await boss.c.post('/api/admin/admins', { name: 'Ravi Viewer', email: 'viewer@example.com', permissions: ['email.view'] });
-    expect(invited.status, JSON.stringify(invited.body)).toBe(201);
-    const viewer = client();
-    expect((await viewer.post('/api/auth/set-password', { token: await tokenFromEmail('viewer@example.com', '/set-password'), password: PASSWORD })).status).toBe(200);
-    await viewer.post('/api/auth/login', { email: 'viewer@example.com', password: PASSWORD });
+    // A limited admin (email-only viewer); new admins cannot be created through the app any more.
+    const limited = await createLimitedAdmin(['email.view']);
+    const viewer = limited.c;
+    const viewerId = (await prisma.user.findUniqueOrThrow({ where: { email: limited.email } })).id;
     expect((await viewer.get('/api/admin/email/deliveries')).status).toBe(200);
     expect((await viewer.get('/api/admin/students')).status).toBe(403);
     expect((await viewer.post('/api/admin/admins', { name: 'Another One', email: 'x2@example.com', permissions: [] })).status).toBe(403);
 
     expect((await boss.c.patch(`/api/admin/admins/${boss.id}/permissions`, { permissions: [] })).body.error.code).toBe('OWN_PERMISSIONS');
-    const viewerId = invited.body.data.id;
     expect((await boss.c.patch(`/api/admin/admins/${viewerId}/permissions`, { permissions: ['email.view', 'students.read'] })).status).toBe(200);
     // The changed admin's sessions end so new rights apply at once.
     expect((await viewer.get('/api/auth/me')).status).toBe(401);
-    expect(await AuditLogModel.countDocuments({ action: 'admin.permissions_changed' })).toBe(1);
+    expect(await prisma.auditLog.count({ where: { action: 'admin.permissions_changed' } })).toBe(1);
   });
 
   it('audit records cannot be changed or deleted through the application', async () => {
     await createAdmin();
-    await expect(AuditLogModel.updateMany({}, { $set: { action: 'tampered' } })).rejects.toThrow(/append-only/);
-    await expect(AuditLogModel.deleteMany({})).rejects.toThrow(/append-only/);
+    // Enforced by the database itself (a trigger), whatever code runs.
+    await expect(prisma.auditLog.updateMany({ data: { action: 'tampered' } })).rejects.toThrow(/append-only/);
+    await expect(prisma.auditLog.deleteMany({})).rejects.toThrow(/append-only/);
   });
 });

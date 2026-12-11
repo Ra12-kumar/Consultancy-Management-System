@@ -2,7 +2,7 @@
 #  - only the ingress controller reaches web and api;
 #  - web may call api (server-side rendering);
 #  - only api reaches redis.
-# Outbound traffic (MongoDB Atlas, email provider, Wikidata) is not restricted here; add egress rules if your
+# Outbound traffic (Neon PostgreSQL, email provider, Wikidata) is not restricted here; add egress rules if your
 # cluster requires it. Needs a CNI that enforces NetworkPolicy (Calico, Cilium, most managed clusters).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

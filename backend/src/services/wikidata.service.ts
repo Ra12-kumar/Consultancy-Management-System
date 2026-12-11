@@ -10,7 +10,7 @@ import { safeExternalUrl } from '../utils/safeUrl.js';
 
 const API = 'https://www.wikidata.org/w/api.php'; // the only host this service calls
 // Wikimedia throttles requests whose User-Agent has no contact URL, so one is included.
-const HEADERS = { 'User-Agent': 'Udaan/1.0 (https://www.mediawiki.org/wiki/User-Agent_policy; official website lookup)', Accept: 'application/json' };
+const HEADERS = { 'User-Agent': 'UddanPathConsultancy/1.0 (https://www.mediawiki.org/wiki/User-Agent_policy; official website lookup)', Accept: 'application/json' };
 const TTL_MS = 7 * 24 * 60 * 60_000;
 const MAX_CACHE = 2000;
 const INDIA = 'Q668';

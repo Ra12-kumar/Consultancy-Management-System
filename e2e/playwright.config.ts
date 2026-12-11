@@ -1,21 +1,24 @@
 import { defineConfig, devices } from "@playwright/test";
+import { E2E_SESSION_SECRET, e2eDatabaseUrls } from "./db";
 
 // Browser end-to-end tests. They start their own API (:5199) and production web build (:3199) against a dedicated
 // database (education_consultancy_e2e), so they never touch the development servers or data.
 export const E2E = {
   api: "http://localhost:5199",
   web: "http://localhost:3199",
-  mongo: process.env.E2E_MONGODB_URI ?? "mongodb://127.0.0.1:27017/education_consultancy_e2e",
 };
+const e2eDb = e2eDatabaseUrls();
 
-// Shared with e2e/db.ts, which reads the emailed verification code from the (encrypted) outbox.
-export const E2E_SESSION_SECRET = "e2e-session-secret-that-is-long-enough-0123456789";
+// Shared with e2e/db.ts, which stores a known verification code the way the app does.
+export { E2E_SESSION_SECRET };
 
 const backendEnv = {
   NODE_ENV: "test",
   LOG_LEVEL: "warn",
   BACKEND_PORT: "5199",
-  MONGODB_URI: E2E.mongo,
+  DATABASE_URL: e2eDb.pooled,
+  DIRECT_URL: e2eDb.direct,
+  DATABASE_POOL_SIZE: "5",
   FRONTEND_URL: E2E.web,
   CORS_ORIGINS: E2E.web,
   SESSION_SECRET: E2E_SESSION_SECRET,
@@ -53,12 +56,15 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: "npx tsx backend/src/server.ts",
+      command: "npx tsx e2e/prepare-db.ts && npx tsx backend/src/server.ts",
       cwd: "..",
       url: `${E2E.api}/api/health`,
       env: backendEnv,
+      // The API's own log is shown, so a start-up failure (e.g. no database) explains itself.
+      stdout: "pipe",
+      stderr: "pipe",
       reuseExistingServer: false,
-      timeout: 60_000,
+      timeout: 180_000,
     },
     {
       // A production build in its own folder (.next-e2e), proxying /api to the e2e API.

@@ -27,7 +27,11 @@ export default function LoginForm() {
   // can be reused.
   function signedIn(user: User) {
     setUser(user);
-    hardNavigate(safeNext(params.get("next"), homeFor(user)));
+    const home = homeFor(user);
+    const next = safeNext(params.get("next"), home);
+    // Only follow "next" into the signed-in user's own area: a counsellor sent here from an admin page lands on the counsellor dashboard.
+    const otherArea = ["/admin", "/counsellor", "/student"].some((area) => area !== home && (next === area || next.startsWith(`${area}/`) || next.startsWith(`${area}?`)));
+    hardNavigate(otherArea ? home : next);
   }
 
   async function submit(e: FormEvent) {

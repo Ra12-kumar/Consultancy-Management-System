@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { env } from '../config/env.js';
-import { CourseModel } from '../models/Course.js';
+import { prisma } from '../config/database.js';
 import { logger } from '../utils/logger.js';
 import { verifiedWebsite, websiteHealthReady } from './websiteHealth.service.js';
 
@@ -12,7 +12,7 @@ import { verifiedWebsite, websiteHealthReady } from './websiteHealth.service.js'
 
 const SPARQL = 'https://query.wikidata.org/sparql'; // the only host this service calls
 // Wikimedia throttles requests whose User-Agent has no contact URL, so one is included.
-const HEADERS = { 'User-Agent': 'Udaan/1.0 (https://www.mediawiki.org/wiki/User-Agent_policy; college finder)', Accept: 'application/sparql-results+json' };
+const HEADERS = { 'User-Agent': 'UddanPathConsultancy/1.0 (https://www.mediawiki.org/wiki/User-Agent_policy; college finder)', Accept: 'application/sparql-results+json' };
 const REFRESH_MS = 7 * 24 * 60 * 60_000;
 const RETRY_MS = 60 * 60_000;
 
@@ -247,7 +247,7 @@ const ABBREVIATIONS: Record<string, string> = {
 };
 
 export async function branchForCourse(slug: string): Promise<Branch | null> {
-  const course = await CourseModel.findOne({ slug, isActive: true }).select('category').lean();
+  const course = await prisma.course.findFirst({ where: { slug, isActive: true }, select: { category: true } });
   return course ? (CATEGORY_BRANCH[String(course.category ?? '').toLowerCase()] ?? null) : null;
 }
 

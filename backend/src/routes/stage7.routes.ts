@@ -1,7 +1,7 @@
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { authenticate, requirePermission, requireRole, requireVerifiedEmail } from '../middleware/auth.js';
-import { loginLimiter } from '../middleware/rateLimits.js';
+import { loginLimiter, passwordCheckLimiter } from '../middleware/rateLimits.js';
 import { validate } from '../middleware/validate.js';
 import { AUDIENCES, PAGE_SLUGS, PAYMENT_STATUSES } from '../models/Content.js';
 import * as mfa from '../services/mfa.service.js';
@@ -24,7 +24,7 @@ export const mfaRouter = Router();
 mfaRouter.post('/mfa/verify', ...loginLimiter, validate({ body: z.object({ challenge: z.string().regex(/^[A-Za-z0-9_-]{32,100}$/), code }).strict() }), async (req, res) => sendSuccess(res, { user: await mfa.completeChallenge(v(req).body, req, res) }));
 mfaRouter.post('/mfa/setup', authenticate, requireRole('admin'), async (req, res) => sendSuccess(res, await mfa.startSetup(req)));
 mfaRouter.post('/mfa/enable', authenticate, requireRole('admin'), validate({ body: z.object({ code }).strict() }), async (req, res) => sendSuccess(res, await mfa.enable(req, v(req).body.code)));
-mfaRouter.post('/mfa/disable', authenticate, requireRole('admin'), validate({ body: z.object({ password: z.string().min(1).max(128), code }).strict() }), async (req, res) => sendSuccess(res, { user: await mfa.disable(req, v(req).body) }));
+mfaRouter.post('/mfa/disable', authenticate, requireRole('admin'), passwordCheckLimiter, validate({ body: z.object({ password: z.string().min(1).max(128), code }).strict() }), async (req, res) => sendSuccess(res, { user: await mfa.disable(req, v(req).body) }));
 
 // ---- Public site content: /api/site and /api/pages ----
 export const siteRouter = Router();

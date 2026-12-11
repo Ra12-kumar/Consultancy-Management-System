@@ -1,7 +1,6 @@
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
-import { AuditLogModel } from '../src/models/AuditLog.js';
-import { StoredFileModel } from '../src/models/Support.js';
+import { prisma } from '../src/config/database.js';
 import { makeCollege, seedPlaces } from './catalogFixtures.js';
 import { ORIGIN, app, client, createAdmin, createLimitedAdmin, registerStudent, useTestDb } from './helpers.js';
 
@@ -37,7 +36,7 @@ describe('college photo gallery', () => {
     expect(a).toMatchObject({ alt: 'Main building', primary: true, url: expect.stringMatching(/^\/api\/colleges\/images\/[a-f0-9]{24}$/) });
     expect(b).toMatchObject({ alt: 'Library', primary: false });
     // Stored under a random name, never the client's.
-    const stored = await StoredFileModel.findOne({ kind: 'college_image' }).lean();
+    const stored = await prisma.storedFile.findFirst({ where: { kind: 'college_image' } });
     expect(stored!.key).toMatch(/^college_images\/[a-f0-9]{32}\.png$/);
 
     // Public cards and the detail page show the primary photo and the gallery.
@@ -61,8 +60,8 @@ describe('college photo gallery', () => {
 
     const removed = await w.admin.c.del(`${base}/${b!.id}`);
     expect(removed.body.data).toEqual([expect.objectContaining({ id: a!.id, primary: true })]);
-    expect(await StoredFileModel.countDocuments({ kind: 'college_image' })).toBe(1);
-    expect(await AuditLogModel.countDocuments({ action: /^catalog\.college_image/ })).toBe(5);
+    expect(await prisma.storedFile.count({ where: { kind: 'college_image' } })).toBe(1);
+    expect(await prisma.auditLog.count({ where: { action: { startsWith: 'catalog.college_image' } } })).toBe(5);
   });
 
   it('only catalogue admins can change photos; other stored files are never served as college photos', async () => {
@@ -76,8 +75,8 @@ describe('college photo gallery', () => {
 
     // A student's private profile photo is not reachable through the public image route.
     await student.c.agent.put('/api/students/me/photo').set('Origin', ORIGIN).attach('file', PNG, 'me.png');
-    const photo = await StoredFileModel.findOne({ kind: 'photo' }).lean();
-    expect((await request(app).get(`/api/colleges/images/${String(photo!._id)}`)).status).toBe(404);
+    const photo = await prisma.storedFile.findFirst({ where: { kind: 'photo' } });
+    expect((await request(app).get(`/api/colleges/images/${photo!.id}`)).status).toBe(404);
     expect((await request(app).get('/api/colleges/images/not-an-id')).status).toBe(422);
   });
 
@@ -88,7 +87,7 @@ describe('college photo gallery', () => {
     const extra = await upload(w.admin.c, 'post', base, PNG, 'p13.png');
     expect(extra.status).toBe(422);
     expect(extra.body.error.code).toBe('TOO_MANY_IMAGES');
-    expect(await StoredFileModel.countDocuments({ kind: 'college_image' })).toBe(12);
+    expect(await prisma.storedFile.count({ where: { kind: 'college_image' } })).toBe(12);
   });
 });
 

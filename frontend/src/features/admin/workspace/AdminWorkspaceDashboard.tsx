@@ -10,7 +10,7 @@ import { apiGet } from "@/services/api";
 import type { EnquiryStatus } from "@/types/enquiry";
 import { Icon, type IconName } from "./icons";
 
-// Admin dashboard from the client design ("Udaan admin dashboard"): headline figures, enquiries by week,
+// Admin dashboard from the client design ("UddanPath Consultancy admin dashboard"): headline figures, enquiries by week,
 // the enquiry pipeline, next steps worked out from the figures, and quick links. Live data from
 // GET /api/admin/dashboard/summary.
 
@@ -264,7 +264,7 @@ export default function AdminWorkspaceDashboard() {
                   <Icon name="info" size={12} />
                   Enquiry metrics reflect the last 30 days. Students and colleges show current totals.
                 </p>
-                <p>Udaan · Admin</p>
+                <p>UddanPath Consultancy · Admin</p>
               </div>
             </>
           );

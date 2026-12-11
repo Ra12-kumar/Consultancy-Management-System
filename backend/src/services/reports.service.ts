@@ -1,22 +1,19 @@
 import type { Request } from 'express';
-import { AdmissionApplicationModel } from '../models/Admission.js';
-import { CollegeModel } from '../models/College.js';
-import { CollegeFeeModel } from '../models/CollegeFee.js';
-import { CourseModel } from '../models/Course.js';
-import { EmailDeliveryModel } from '../models/EmailDelivery.js';
-import { EnquiryModel, FINISHED_STATUSES } from '../models/Enquiry.js';
-import { ScholarshipApplicationModel } from '../models/Scholarship.js';
-import { StudentProfileModel } from '../models/StudentProfile.js';
-import { UserModel } from '../models/User.js';
+import { prisma } from '../config/database.js';
+import { FINISHED_STATUSES } from '../models/Enquiry.js';
+import { ENQUIRY_INCLUDE, legacyEnquiry } from './legacy.js';
 import { ApiError } from '../utils/ApiError.js';
 import { actorFrom, audit } from './audit.service.js';
 
 // Operational reports. Every metric states what it counts; enquiries are never counted as admissions.
 
 type Range = { from: Date; to: Date };
-const named = async (model: typeof CourseModel | typeof CollegeModel, rows: Array<{ _id: unknown; n: number }>) => {
-  const names = new Map((await (model as typeof CourseModel).find({ _id: { $in: rows.map((r) => r._id) } }).select('name').lean()).map((d) => [String(d._id), d.name]));
-  return rows.map((r) => ({ label: names.get(String(r._id)) ?? 'Unknown', count: r.n }));
+// Course or college names for grouped counts.
+const named = async (table: 'course' | 'college', rows: Array<{ key: string | null; n: number }>) => {
+  const ids = rows.map((r) => r.key).filter((k): k is string => Boolean(k));
+  const list = table === 'course' ? await prisma.course.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : await prisma.college.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } });
+  const names = new Map(list.map((d) => [d.id, d.name]));
+  return rows.map((r) => ({ label: (r.key && names.get(r.key)) ?? 'Unknown', count: r.n }));
 };
 
 export function defaultRange(q: { from?: Date; to?: Date }): Range {
@@ -28,32 +25,27 @@ export function defaultRange(q: { from?: Date; to?: Date }): Range {
 
 export async function reportSummary(q: { from?: Date; to?: Date }) {
   const { from, to } = defaultRange(q);
-  const created = { createdAt: { $gte: from, $lte: to } };
+  type G = { key: string | null; n: number };
+  const created = { createdAt: { gte: from, lte: to } };
   const [registrations, byCourse, byState, byCollege, enquiryStatuses, appStatuses, confirmed, followUps, schStatuses, awards, emailFailures, fees] = await Promise.all([
-    UserModel.aggregate<{ _id: string; n: number }>([
-      { $match: { role: 'student', ...created } },
-      { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: 'Asia/Kolkata' } }, n: { $sum: 1 } } },
-      { $sort: { _id: 1 } },
-    ]),
-    EnquiryModel.aggregate<{ _id: unknown; n: number }>([{ $match: created }, { $group: { _id: { $arrayElemAt: ['$preferences.courses', 0] }, n: { $sum: 1 } } }, { $sort: { n: -1 } }, { $limit: 20 }]),
-    EnquiryModel.aggregate<{ _id: string; n: number }>([{ $match: created }, { $group: { _id: '$studentSnapshot.state', n: { $sum: 1 } } }, { $sort: { n: -1 } }, { $limit: 20 }]),
-    EnquiryModel.aggregate<{ _id: unknown; n: number }>([{ $match: created }, { $unwind: '$preferences.colleges' }, { $group: { _id: '$preferences.colleges', n: { $sum: 1 } } }, { $sort: { n: -1 } }, { $limit: 20 }]),
-    EnquiryModel.aggregate<{ _id: string; n: number }>([{ $match: created }, { $group: { _id: '$status', n: { $sum: 1 } } }]),
-    AdmissionApplicationModel.aggregate<{ _id: string; n: number }>([{ $match: created }, { $group: { _id: '$status', n: { $sum: 1 } } }]),
-    // Enquiries made in the period that led to an admission confirmed with evidence.
-    AdmissionApplicationModel.distinct('enquiry', { status: 'admitted', 'evidence.verifiedAt': { $ne: null }, enquiry: { $in: await EnquiryModel.distinct('_id', created) } }),
-    EnquiryModel.countDocuments({ status: { $nin: FINISHED_STATUSES }, followUpAt: { $lte: new Date() } }),
-    ScholarshipApplicationModel.aggregate<{ _id: string; n: number }>([{ $match: created }, { $group: { _id: '$status', n: { $sum: 1 } } }]),
-    ScholarshipApplicationModel.aggregate<{ _id: null; total: number }>([{ $match: { ...created, status: 'approved' } }, { $group: { _id: null, total: { $sum: { $ifNull: ['$decision.awardMinor', 0] } } } }]),
-    EmailDeliveryModel.aggregate<{ _id: string; n: number }>([{ $match: { ...created, status: 'failed' } }, { $group: { _id: '$template', n: { $sum: 1 } } }, { $sort: { n: -1 } }]),
-    CollegeFeeModel.aggregate<{ _id: unknown; n: number; min: number; avg: number; max: number }>([
-      { $match: { status: 'published' } },
-      { $group: { _id: '$course', n: { $sum: 1 }, min: { $min: '$officialTotalMinor' }, avg: { $avg: '$officialTotalMinor' }, max: { $max: '$officialTotalMinor' } } },
-      { $sort: { n: -1 } },
-    ]),
+    prisma.$queryRaw<G[]>`SELECT to_char("createdAt" AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS key, count(*)::int AS n FROM users WHERE role = 'student' AND "createdAt" BETWEEN ${from} AND ${to} GROUP BY 1 ORDER BY 1`,
+    // The student's main (first) course.
+    prisma.$queryRaw<G[]>`SELECT c."courseId" AS key, count(*)::int AS n FROM enquiries e LEFT JOIN enquiry_courses c ON c."enquiryId" = e.id AND c.position = 0 WHERE e."createdAt" BETWEEN ${from} AND ${to} GROUP BY 1 ORDER BY n DESC, key LIMIT 20`,
+    prisma.$queryRaw<G[]>`SELECT e."studentState" AS key, count(*)::int AS n FROM enquiries e WHERE e."createdAt" BETWEEN ${from} AND ${to} GROUP BY 1 ORDER BY n DESC, key LIMIT 20`,
+    prisma.$queryRaw<G[]>`SELECT c."collegeId" AS key, count(*)::int AS n FROM enquiries e JOIN enquiry_colleges c ON c."enquiryId" = e.id WHERE e."createdAt" BETWEEN ${from} AND ${to} GROUP BY 1 ORDER BY n DESC, key LIMIT 20`,
+    prisma.enquiry.groupBy({ by: ['status'], where: created, _count: { _all: true } }),
+    prisma.admissionApplication.groupBy({ by: ['status'], where: created, _count: { _all: true } }),
+    prisma.admissionApplication.findMany({ where: { status: 'admitted', evidenceVerifiedAt: { not: null }, enquiry: created }, distinct: ['enquiryId'], select: { enquiryId: true } }),
+    prisma.enquiry.count({ where: { status: { notIn: FINISHED_STATUSES }, followUpAt: { lte: new Date() } } }),
+    prisma.scholarshipApplication.groupBy({ by: ['status'], where: created, _count: { _all: true } }),
+    prisma.scholarshipApplication.aggregate({ where: { ...created, status: 'approved' }, _sum: { decisionAwardMinor: true } }),
+    prisma.emailDelivery.groupBy({ by: ['template'], where: { ...created, status: 'failed' }, _count: { _all: true } }),
+    prisma.collegeFee.groupBy({ by: ['courseId'], where: { status: 'published' }, _count: { _all: true }, _min: { officialTotalMinor: true }, _avg: { officialTotalMinor: true }, _max: { officialTotalMinor: true } }),
   ]);
-  const totalEnquiries = enquiryStatuses.reduce((t, s) => t + s.n, 0);
-  const courseNames = new Map((await CourseModel.find({ _id: { $in: fees.map((f) => f._id) } }).select('name').lean()).map((c) => [String(c._id), c.name]));
+  const totalEnquiries = enquiryStatuses.reduce((t, s) => t + s._count._all, 0);
+  const courseNames = new Map((await prisma.course.findMany({ where: { id: { in: fees.map((f) => f.courseId) } }, select: { id: true, name: true } })).map((c) => [c.id, c.name]));
+  const sortedFees = [...fees].sort((x, y) => y._count._all - x._count._all);
+  const failures = [...emailFailures].sort((x, y) => y._count._all - x._count._all);
   return {
     range: { from, to },
     definitions: {
@@ -62,20 +54,20 @@ export async function reportSummary(q: { from?: Date; to?: Date }) {
       byCollege: 'Each preferred college counts once per enquiry, so totals can exceed the number of enquiries.',
       fees: 'Currently published official course totals (whole course, before discounts; excludes the consultancy charge and optional fees).',
     },
-    registrations: registrations.map((r) => ({ date: r._id, count: r.n })),
+    registrations: registrations.map((r) => ({ date: r.key, count: r.n })),
     enquiries: {
       total: totalEnquiries,
-      byStatus: Object.fromEntries(enquiryStatuses.map((s) => [s._id, s.n])),
-      byCourse: await named(CourseModel, byCourse),
-      byState: byState.map((s) => ({ label: s._id || 'Not given', count: s.n })),
-      byCollege: await named(CollegeModel, byCollege),
+      byStatus: Object.fromEntries(enquiryStatuses.map((s) => [s.status, s._count._all])),
+      byCourse: await named('course', byCourse),
+      byState: byState.map((s) => ({ label: s.key || 'Not given', count: s.n })),
+      byCollege: await named('college', byCollege),
       conversion: { confirmedAdmissions: confirmed.length, rate: totalEnquiries ? Math.round((confirmed.length / totalEnquiries) * 1000) / 10 : 0 },
       pendingFollowUps: followUps,
     },
-    applications: Object.fromEntries(appStatuses.map((s) => [s._id, s.n])),
-    scholarships: { byStatus: Object.fromEntries(schStatuses.map((s) => [s._id, s.n])), approvedAwardsMinor: awards[0]?.total ?? 0 },
-    fees: fees.map((f) => ({ course: courseNames.get(String(f._id)) ?? 'Unknown', published: f.n, minMinor: f.min, avgMinor: Math.round(f.avg), maxMinor: f.max })),
-    emailFailures: emailFailures.map((e) => ({ template: e._id, count: e.n })),
+    applications: Object.fromEntries(appStatuses.map((s) => [s.status, s._count._all])),
+    scholarships: { byStatus: Object.fromEntries(schStatuses.map((s) => [s.status, s._count._all])), approvedAwardsMinor: awards._sum.decisionAwardMinor ?? 0 },
+    fees: sortedFees.map((f) => ({ course: courseNames.get(f.courseId) ?? 'Unknown', published: f._count._all, minMinor: f._min.officialTotalMinor, avgMinor: Math.round(f._avg.officialTotalMinor ?? 0), maxMinor: f._max.officialTotalMinor })),
+    emailFailures: failures.map((e) => ({ template: e.template, count: e._count._all })),
   };
 }
 
@@ -99,66 +91,67 @@ export const MAX_EXPORT_ROWS = 5000;
 const BOM = String.fromCharCode(0xfeff);
 
 async function rows(dataset: Dataset, r: Range): Promise<Row[]> {
-  const created = { createdAt: { $gte: r.from, $lte: r.to } };
+  const created = { createdAt: { gte: r.from, lte: r.to } };
+  const order = [{ createdAt: 'asc' as const }, { id: 'asc' as const }];
   if (dataset === 'students') {
-    const users = await UserModel.find({ role: 'student', anonymisedAt: null, ...created }).sort({ createdAt: 1 }).limit(MAX_EXPORT_ROWS + 1).lean();
-    const profiles = new Map((await StudentProfileModel.find({ user: { $in: users.map((u) => u._id) } }).lean()).map((p) => [String(p.user), p]));
+    const users = await prisma.user.findMany({ where: { role: 'student', anonymisedAt: null, ...created }, orderBy: order, take: MAX_EXPORT_ROWS + 1 });
+    const profiles = new Map((await prisma.studentProfile.findMany({ where: { userId: { in: users.map((u) => u.id) } } })).map((p) => [p.userId, p]));
     return users.map((u) => {
-      const p = profiles.get(String(u._id));
-      return { createdAt: iso(u.createdAt), emailVerified: u.emailVerifiedAt ? 'yes' : 'no', city: p?.personal?.city ?? '', state: p?.personal?.state ?? '', percentage: p?.academic?.percentage ?? '', name: u.name, email: u.email, mobile: u.mobile ?? '' };
+      const p = profiles.get(u.id);
+      return { createdAt: iso(u.createdAt), emailVerified: u.emailVerifiedAt ? 'yes' : 'no', city: p?.city ?? '', state: p?.state ?? '', percentage: (p?.academic as { percentage?: number | null } | undefined)?.percentage ?? '', name: u.name, email: u.email, mobile: u.mobile ?? '' };
     });
   }
   if (dataset === 'enquiries') {
-    const list = await EnquiryModel.find(created).sort({ createdAt: 1 }).limit(MAX_EXPORT_ROWS + 1).lean();
-    const ids = (k: 'courses' | 'colleges') => list.flatMap((e) => e.preferences?.[k] ?? []);
+    const list = (await prisma.enquiry.findMany({ where: created, orderBy: order, take: MAX_EXPORT_ROWS + 1, include: ENQUIRY_INCLUDE })).map(legacyEnquiry);
+    const ids = (k: 'courses' | 'colleges') => list.flatMap((e) => e.preferences[k]);
     const [courses, colleges, admins] = await Promise.all([
-      CourseModel.find({ _id: { $in: ids('courses') } }).select('name').lean(),
-      CollegeModel.find({ _id: { $in: ids('colleges') } }).select('name').lean(),
-      UserModel.find({ _id: { $in: list.map((e) => e.assignedTo).filter(Boolean) } }).select('name').lean(),
+      prisma.course.findMany({ where: { id: { in: ids('courses') } }, select: { id: true, name: true } }),
+      prisma.college.findMany({ where: { id: { in: ids('colleges') } }, select: { id: true, name: true } }),
+      prisma.user.findMany({ where: { id: { in: list.map((e) => e.assignedTo).filter((x): x is string => Boolean(x)) } }, select: { id: true, name: true } }),
     ]);
-    const n = (a: Array<{ _id: unknown; name: string }>) => new Map(a.map((x) => [String(x._id), x.name]));
+    const n = (a: Array<{ id: string; name: string }>) => new Map(a.map((x) => [x.id, x.name]));
     const [cn, gn, an] = [n(courses), n(colleges), n(admins)];
     return list.map((e) => ({
       reference: e.reference,
       status: e.status,
       createdAt: iso(e.createdAt),
-      courses: (e.preferences?.courses ?? []).map((c) => cn.get(String(c))).join('; '),
-      colleges: (e.preferences?.colleges ?? []).map((c) => gn.get(String(c))).join('; '),
+      courses: e.preferences.courses.map((c) => cn.get(c)).join('; '),
+      colleges: e.preferences.colleges.map((c) => gn.get(c)).join('; '),
       city: e.studentSnapshot?.city ?? '',
       state: e.studentSnapshot?.state ?? '',
-      budgetRupees: rupees(e.preferences?.budgetMinor),
-      admissionYear: e.preferences?.admissionYear ?? '',
-      assignedTo: e.assignedTo ? (an.get(String(e.assignedTo)) ?? '') : '',
+      budgetRupees: rupees(e.preferences.budgetMinor),
+      admissionYear: e.preferences.admissionYear ?? '',
+      assignedTo: e.assignedTo ? (an.get(e.assignedTo) ?? '') : '',
       studentName: e.studentSnapshot?.name ?? '',
       studentEmail: e.studentSnapshot?.email ?? '',
       studentMobile: e.studentSnapshot?.mobile ?? '',
     }));
   }
   if (dataset === 'applications') {
-    const list = await AdmissionApplicationModel.find(created).sort({ createdAt: 1 }).limit(MAX_EXPORT_ROWS + 1).lean();
-    const enq = new Map((await EnquiryModel.find({ _id: { $in: list.map((a) => a.enquiry) } }).select('reference studentSnapshot.name').lean()).map((e) => [String(e._id), e]));
+    const list = await prisma.admissionApplication.findMany({ where: created, orderBy: order, take: MAX_EXPORT_ROWS + 1 });
+    const enq = new Map((await prisma.enquiry.findMany({ where: { id: { in: list.map((a) => a.enquiryId) } }, select: { id: true, reference: true, studentSnapshot: true } })).map((e) => [e.id, e]));
     return list.map((a) => ({
       reference: a.reference,
-      enquiryReference: enq.get(String(a.enquiry))?.reference ?? '',
+      enquiryReference: enq.get(a.enquiryId)?.reference ?? '',
       collegeName: a.collegeName,
       courseName: a.courseName,
       status: a.status,
       submittedAt: iso(a.submittedAt),
       decisionAt: iso(a.decisionAt),
-      admissionConfirmed: a.status === 'admitted' && a.evidence?.verifiedAt ? 'yes' : 'no',
-      studentName: enq.get(String(a.enquiry))?.studentSnapshot?.name ?? '',
+      admissionConfirmed: a.status === 'admitted' && a.evidenceVerifiedAt ? 'yes' : 'no',
+      studentName: (enq.get(a.enquiryId)?.studentSnapshot as { name?: string } | undefined)?.name ?? '',
     }));
   }
-  const list = await ScholarshipApplicationModel.find(created).sort({ createdAt: 1 }).limit(MAX_EXPORT_ROWS + 1).lean();
+  const list = await prisma.scholarshipApplication.findMany({ where: created, orderBy: order, take: MAX_EXPORT_ROWS + 1 });
   return list.map((a) => ({
     reference: a.reference,
     scholarshipName: a.scholarshipName,
     status: a.status,
-    preliminaryResult: a.preliminary?.result ?? '',
-    awardRupees: rupees(a.decision?.awardMinor),
+    preliminaryResult: (a.preliminary as { result?: string } | null)?.result ?? '',
+    awardRupees: rupees(a.decisionAwardMinor),
     createdAt: iso(a.createdAt),
-    studentName: a.studentSnapshot?.name ?? '',
-    studentEmail: a.studentSnapshot?.email ?? '',
+    studentName: (a.studentSnapshot as { name?: string } | null)?.name ?? '',
+    studentEmail: (a.studentSnapshot as { email?: string } | null)?.email ?? '',
   }));
 }
 

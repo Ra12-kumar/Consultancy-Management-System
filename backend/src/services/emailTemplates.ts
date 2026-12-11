@@ -8,7 +8,7 @@ export type TemplateName = 'welcome_verify' | 'verify_email' | 'reset_password' 
   | 'appointment_scheduled' | 'appointment_updated' | 'appointment_cancelled' | 'appointment_reminder' | 'appointment_change_request'
   | 'scholarship_received' | 'scholarship_new_admin' | 'scholarship_update' | 'scholarship_decision'
   | 'feedback_ack' | 'feedback_admin' | 'feedback_response' | 'data_request_admin' | 'data_request_update'
-  | 'announcement' | 'payment_request' | 'payment_receipt' | 'security_notice'
+  | 'announcement' | 'payment_request' | 'payment_receipt' | 'payment_after_cancel' | 'security_notice'
   | 'import_report' | 'counsellor_invite' | 'followup_digest' | 'callback_lead';
 type Params = Record<string, string>;
 type Rendered = { subject: string; html: string; text: string };
@@ -339,7 +339,7 @@ export function renderStage7Email(template: TemplateName, p: Params): Rendered |
         subject: `Payment request ${p.reference}: ${p.amount}`,
         ...layout({
           heading: 'A payment request is waiting',
-          paragraphs: [`Hi ${p.name}, ${p.description || 'your consultancy service charge'} of ${p.amount} is due (reference ${p.reference}).`, 'This is Udaan’s own service charge. Official college fees are always paid to the college directly.'],
+          paragraphs: [`Hi ${p.name}, ${p.description || 'your consultancy service charge'} of ${p.amount} is due (reference ${p.reference}).`, 'This is UddanPath Consultancy’s own service charge. Official college fees are always paid to the college directly.'],
           action: { label: 'Review and pay', url: p.link! },
         }),
       };
@@ -359,6 +359,15 @@ export function renderStage7Email(template: TemplateName, p: Params): Rendered |
           heading: `Import ${p.status!.replace(/_/g, ' ')}`,
           paragraphs: [`Hi ${p.name}, the import of ${p.file} from ${p.source} has ${p.status!.replace(/_/g, ' ')}.`, `Summary: ${p.summary}.`, 'Open the import centre for details, row errors and the review queue.'],
           action: { label: 'Open college data imports', url: p.link! },
+        }),
+      };
+    case 'payment_after_cancel':
+      return {
+        subject: `Action needed: money received for cancelled payment ${p.reference}`,
+        ...layout({
+          heading: 'Money received for a cancelled payment',
+          paragraphs: [`${p.amount} was received for payment request ${p.reference}, which had been cancelled. Razorpay payment id: ${p.paymentId}.`, 'Refund it in the Razorpay dashboard, or contact the student.'],
+          action: { label: 'Open payments', url: p.link! },
         }),
       };
     case 'security_notice':

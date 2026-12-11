@@ -2,12 +2,15 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 // Frame for the sign-in page only: a focused, single-screen page (no site navigation bar or footer, no scrolling)
-// with the Udaan logo linking home, a centred card and quiet help links. Uses the site's colour tokens, so it
+// with the UddanPath Consultancy logo linking home, a centred card and quiet help links. Uses the site's colour tokens, so it
 // follows light and dark mode like the other pages. The shared AuthCard (registration and password pages) is
 // unchanged.
 // Scrolling stays available on very short screens (e.g. a phone held sideways) so the form is always reachable.
-const pageStyle = `body:has([data-signin-page]) > header, body:has([data-signin-page]) > footer, body:has([data-signin-page]) > [aria-label="Announcements"] { display: none; }
-@media (min-height: 600px) { html:has([data-signin-page]), body:has([data-signin-page]) { overflow: hidden; } }`;
+// Next keeps the previous page mounted but hidden (display: none) after navigating away, so the rules only apply
+// while this page is the visible one; otherwise they would hide the header and lock scrolling on the next page.
+const visible = `[data-signin-page]:not([style*="display: none"])`;
+const pageStyle = `body:has(${visible}) > header, body:has(${visible}) > footer, body:has(${visible}) > [aria-label="Announcements"] { display: none; }
+@media (min-height: 600px) { html:has(${visible}), body:has(${visible}) { overflow: hidden; } }`;
 
 export default function SignInFrame({ children }: { children: ReactNode }) {
   return (
@@ -19,21 +22,17 @@ export default function SignInFrame({ children }: { children: ReactNode }) {
 
       <div className="w-full max-w-[420px] rounded-2xl border border-line bg-surface px-6 py-6 shadow-[0_20px_50px_-20px_rgba(11,31,68,0.35)] sm:px-8 sm:py-7">
         <div className="flex flex-col items-center text-center">
-          <Link href="/" aria-label="Udaan home" className="flex items-center gap-2.5 rounded-xl focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none">
-            <span aria-hidden="true" className="inline-flex size-9 items-center justify-center rounded-xl bg-navy text-gold shadow-md ring-1 ring-gold/40">
-              <svg viewBox="0 0 24 24" className="size-5" fill="currentColor">
-                <path d="M12 3 1 9l11 6 9-4.9V17h2V9L12 3Zm-6 9.6V16c0 1.7 2.7 3 6 3s6-1.3 6-3v-3.4l-6 3.3-6-3.3Z" />
-              </svg>
-            </span>
-            <span className="text-xl font-bold tracking-tight">Udaan</span>
+          <Link href="/" aria-label="UddanPath Consultancy home" className="flex items-center gap-2.5 rounded-xl focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none">
+            {/* eslint-disable-next-line @next/next/no-img-element -- local logo */}
+            <img src="/udan/udpath-logo.png" alt="UddanPath Consultancy" width={1536} height={1024} className="h-20 w-auto rounded-xl" />
           </Link>
           <h1 className="mt-4 text-2xl font-bold tracking-tight">Welcome back</h1>
-          <p className="mt-1 text-sm text-muted">Sign in to continue to your Udaan account.</p>
+          <p className="mt-1 text-sm text-muted">Sign in to continue to your UddanPath Consultancy account.</p>
         </div>
         <div className="mt-5">{children}</div>
         <div className="mt-5 flex items-center gap-3 text-xs text-muted" aria-hidden="true">
           <span className="h-px flex-1 bg-line" />
-          New to Udaan?
+          New to UddanPath Consultancy?
           <span className="h-px flex-1 bg-line" />
         </div>
         <Link href="/register" className="mt-3 flex min-h-11 w-full items-center justify-center rounded-xl border border-line text-sm font-semibold hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none">

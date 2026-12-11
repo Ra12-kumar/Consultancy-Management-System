@@ -27,14 +27,16 @@
   - 7-day sliding expiry with a 30-day absolute limit.
   - A new id on every sign-in. Logout and logout-all delete the sessions on the server.
   - There is no authentication state in localStorage.
-- **CSRF:** cookie-authenticated writes must carry an allowed `Origin` (or `Referer`), together with SameSite=Lax.
+- **CSRF:** cookie-authenticated writes must carry an allowed `Origin` (or `Referer`), together with SameSite=Lax. Writes without the cookie (sign-in, sign-up) are refused when they carry a foreign `Origin`.
 - **Passwords:**
   - Argon2id (19 MiB, t=2). At least 10 characters, with a letter and a number, and not the email address.
   - Hashes are never returned by the API.
 - **Accounts:**
   - Generic sign-in errors and a timing-equalised failure path.
   - Lockout for 15 minutes after 10 failures. Rate limits on sign-in, registration and emailed links.
-  - Registration and the reset request answer the same way whether an account exists or not.
+  - The reset request answers the same way whether an account exists or not. Registration does **not**: an already-registered email gets 409 `EMAIL_EXISTS` (a deliberate usability choice; limited per network).
+  - Failed sign-in and second-factor attempts are counted atomically. Current-password checks (change password, turning two-step sign-in off) have their own per-account limit.
+  - Tokens and email addresses in URLs and the `Referer` header are removed before requests are logged; the Nginx access log records paths without query strings.
 - **Email links:** verification (24 h), reset (30 min) and admin set-password (72 h) are random, stored hashed, single use (atomic), and invalidated when a newer link is issued. A reset or set-password ends every session.
 - **Roles:**
   - Public registration always creates a student. Strict schemas refuse `role` and any unknown field (mass assignment).
@@ -137,12 +139,11 @@
 ## Known limitations
 - **Documents:** the checklist tracks names only. Students are told not to email documents; secure uploads arrive in a later stage.
 - **Reminders and queue:** appointment reminders and the email queue run inside the API process (no Redis). A long outage delays reminders until the next run.
-- **Fee publishing** uses two ordered writes guarded by a unique index; there is no multi-document transaction, because the local MongoDB is standalone.
+- **Fee publishing** runs in a transaction on a replica set (e.g. Atlas). On a standalone MongoDB it uses two ordered writes guarded by a unique index, so a crash between them could leave no published version.
 - **College images** are https URLs until uploads arrive; use only images you are licensed to use.
-- **Rate limits** are in memory per server process. Use a shared store (e.g. Redis) when running several API instances.
+- **Rate limits** are shared through Redis when `REDIS_URL` is set; without it each API instance counts on its own.
 - **The email queue** lives in MongoDB with an atomic claim and lock, so it survives restarts and works with several workers. It is not BullMQ or Redis, and delivery depends on the provider.
-- **Admin MFA** (optional in the spec) is not implemented yet.
-- **Photo and document uploads** come in a later stage, with signature checks and private storage.
+- **Two-step sign-in** is optional for administrators; it is not enforced.
 - **Sensitive actions:** `requireVerifiedEmail` is ready for enquiries and applications in Stage 3.
 
 ## Roles and data isolation (in place)
@@ -150,3 +151,10 @@
 - Counsellors have no admin permissions: every `/api/admin` route refuses them (tested). They cannot reassign enquiries or confirm admissions. Deactivating a counsellor ends their sessions at once.
 - Request bodies and queries are validated strictly (unknown fields and operator objects such as `{"$ne": null}` are refused with 422), which blocks NoSQL operator injection.
 - Counsellor and admin actions on enquiries are recorded in the enquiry history and the audit log.
+
+## Abuse limits, consent and required two-step sign-in
+- Per signed-in student: `SUBMIT_RATE_LIMIT` (enquiries, messages, feedback, requests per hour) and `UPLOAD_RATE_LIMIT` (uploads per 15 minutes), in addition to the per-network and sign-in limits.
+- The API closes slow requests (headers 30 s, whole request 120 s). Large network floods must be stopped in front of the app (CDN, firewall or cloud load balancer).
+- New passwords that are a common word followed by digits are refused.
+- Accepting the terms at sign-up is recorded on the account (`termsAcceptedAt`, `termsVersion`).
+- `ADMIN_MFA_REQUIRED=true` makes two-step sign-in compulsory for administrators: until it is on they have no admin permissions, and it cannot be turned off.

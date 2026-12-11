@@ -102,6 +102,19 @@ describe('college website checks', () => {
     expect(isPrivateAddress('8.8.8.8')).toBe(false);
   });
 
+  it('recognises internal addresses however they are written', async () => {
+    for (const ip of ['::ffff:7f00:1', '0:0:0:0:0:ffff:a9fe:a9fe', '::1', '0:0:0:0:0:0:0:1', '64:ff9b::a9fe:a9fe', '2002:7f00:1::', 'fd00::1', 'fe80::1', 'not-an-address']) {
+      expect(isPrivateAddress(ip), ip).toBe(true);
+    }
+    for (const ip of ['1.1.1.1', '203.0.114.10', '::ffff:808:808', '2606:4700:4700::1111']) expect(isPrivateAddress(ip), ip).toBe(false);
+    const opened: string[] = [];
+    setWebsiteChecker(((u: string | URL | Request) => (opened.push(String(u)), Promise.resolve(new Response()))) as typeof fetch);
+    for (const url of ['http://[::ffff:127.0.0.1]/', 'http://[::ffff:169.254.169.254]/latest/meta-data/', 'http://[64:ff9b::a9fe:a9fe]/']) {
+      expect((await checkWebsite(url)).ok, url).toBe(false);
+    }
+    expect(opened).toEqual([]);
+  });
+
   it('tries the domain without www. when the www. address no longer exists, and retries temporary failures', async () => {
     setWebsiteChecker(fakeWeb({ 'https://college.example/': {} }));
     expect(await checkWebsite('http://www.college.example/')).toMatchObject({ ok: true, finalUrl: 'https://college.example/' });

@@ -1,8 +1,10 @@
+import type { Metadata } from "next";
+import { NO_INDEX } from "@/lib/seo";
 import { Suspense } from "react";
 import AdminLoading from "@/features/admin/workspace/AdminLoading";
 import AdminWorkspaceShell, { type WorkspaceGroup } from "@/features/admin/workspace/AdminWorkspaceShell";
 
-// Grouped as in the client design ("Udaan admin dashboard"); every admin page stays reachable. The previous
+// Grouped as in the client design ("UddanPath Consultancy admin dashboard"); every admin page stays reachable. The previous
 // frame (features/dashboard/SideNavShell) is still used by the counsellor area.
 const GROUPS: WorkspaceGroup[] = [
   {
@@ -44,6 +46,8 @@ const GROUPS: WorkspaceGroup[] = [
 // for its development-time instant-navigation check (it reports the page as dropped). The check is switched off
 // for this whole area; a layout-level `instant = false` would still check each page below it.
 export const instant = { unstable_disableValidation: true };
+
+export const metadata: Metadata = { robots: NO_INDEX };
 
 export default function AdminLayout({ children }: LayoutProps<"/admin">) {
   // Suspense: the shell reads the pathname, which is request-time data on dynamic routes such as /admin/colleges/[id].

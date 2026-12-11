@@ -1,7 +1,6 @@
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
-import { AuditLogModel } from '../src/models/AuditLog.js';
-import { CollegeFeeModel } from '../src/models/CollegeFee.js';
+import { prisma } from '../src/config/database.js';
 import { calculateFee, occurrences } from '../src/services/feeCalculator.js';
 import { makeCollege, rupees, seedPlaces } from './catalogFixtures.js';
 import { app, createAdmin, createLimitedAdmin, useTestDb } from './helpers.js';
@@ -114,12 +113,12 @@ describe('fee versions (pricing.manage)', () => {
       [2, 'published'],
       [1, 'superseded'],
     ]);
-    expect(await CollegeFeeModel.countDocuments({ college: college._id, status: 'published' })).toBe(1);
+    expect(await prisma.collegeFee.count({ where: { collegeId: college.id, status: 'published' } })).toBe(1);
     const pub = (await request(app).get('/api/colleges/alpha')).body.data.offerings[0].fees;
     expect(pub).toHaveLength(1);
     expect(pub[0].breakdown.officialTotalMinor).toBe(rupees(485_000));
     expect((await request(app).get('/api/colleges')).body.data[0].feeFromMinor).toBe(rupees(485_000));
-    expect(await AuditLogModel.countDocuments({ action: 'pricing.fee_published' })).toBe(2);
+    expect(await prisma.auditLog.count({ where: { action: 'pricing.fee_published' } })).toBe(2);
   });
 
   it('the server computes totals; client totals and unknown fields are refused', async () => {
