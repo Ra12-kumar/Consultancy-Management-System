@@ -3,7 +3,7 @@ import { cacheLife } from "next/cache";
 import { connection } from "next/server";
 import { siteUrl } from "@/lib/siteUrl";
 
-const PAGES = ["", "/about", "/admission-process", "/colleges", "/courses", "/courses/browse", "/scholarships", "/faq", "/privacy", "/terms", "/cookies"];
+const PAGES = ["", "/about", "/admission-process", "/colleges", "/courses", "/scholarships", "/faq", "/enquire", "/register", "/privacy", "/terms", "/cookies"];
 // At 50 records a request, up to 2,000 colleges and 2,000 scholarships are listed.
 const MAX_REQUESTS = 40;
 

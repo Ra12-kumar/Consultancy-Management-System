@@ -1,3 +1,4 @@
+import { NO_INDEX } from "@/lib/seo";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -5,7 +6,7 @@ import { RequestLinkForm } from "@/features/auth/TokenForms";
 import AuthCard from "@/features/auth/AuthCard";
 import { Spinner } from "@/components/ui/Feedback";
 
-export const metadata: Metadata = { title: "Forgot your password?" };
+export const metadata: Metadata = { title: "Forgot your password?", robots: NO_INDEX };
 
 export default function Page() {
   return (

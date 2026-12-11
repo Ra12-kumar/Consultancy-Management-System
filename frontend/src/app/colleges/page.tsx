@@ -1,9 +1,10 @@
+import { pageMetadata } from "@/lib/seo";
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { Skeleton } from "@/components/ui/Feedback";
 import UdanCollegesView from "@/features/landing/UdanCollegesView";
 
-export const metadata: Metadata = { title: "Find a college", description: "Search any college in India by name and go to its website, or browse our verified directory with filters." };
+export const metadata: Metadata = pageMetadata({ title: "Find a college", description: "Search any college in India by name and go to its website, or browse our verified directory with filters.", path: "/colleges" });
 
 // The UddanPath Consultancy college finder (previous design: features/catalog/CollegesView). The query lives in the URL (useSearchParams), so the page renders inside Suspense.
 export default function CollegesPage() {

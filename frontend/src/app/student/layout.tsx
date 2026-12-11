@@ -1,3 +1,5 @@
+import type { Metadata } from "next";
+import { NO_INDEX } from "@/lib/seo";
 import { Suspense } from "react";
 import StudentShell from "@/components/StudentShell";
 import { Skeleton } from "@/components/ui/Feedback";
@@ -8,6 +10,8 @@ import { Skeleton } from "@/components/ui/Feedback";
 // for its development-time instant-navigation check (it reports the page as dropped). The check is switched off
 // for this whole area; a layout-level `instant = false` would still check each page below it.
 export const instant = { unstable_disableValidation: true };
+
+export const metadata: Metadata = { robots: NO_INDEX };
 
 export default function StudentLayout({ children }: LayoutProps<"/student">) {
   // Suspense: the shell reads the pathname, which is request-time data on dynamic routes such as /student/enquiries/[reference].

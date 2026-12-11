@@ -1,9 +1,10 @@
+import { pageMetadata } from "@/lib/seo";
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import AdmissionEnquiryForm from "@/features/enquiry/AdmissionEnquiryForm";
 import { Skeleton } from "@/components/ui/Feedback";
 
-export const metadata: Metadata = { title: "Admission enquiry" };
+export const metadata: Metadata = pageMetadata({ title: "Admission enquiry", description: "Send an admission enquiry with your studies and preferences. A counsellor reviews it and gets in touch with you.", path: "/enquire" });
 
 // Opened by every "Enquire for admission" / "Submit an admission enquiry" button.
 export default function Page() {

@@ -1,3 +1,5 @@
+import type { Metadata } from "next";
+import { NO_INDEX } from "@/lib/seo";
 import { Suspense } from "react";
 import CounsellorLoading from "@/features/counsellor/workspace/CounsellorLoading";
 import CounsellorWorkspaceShell from "@/features/counsellor/workspace/CounsellorWorkspaceShell";
@@ -8,6 +10,8 @@ import CounsellorWorkspaceShell from "@/features/counsellor/workspace/Counsellor
 // for its development-time instant-navigation check (it reports the page as dropped). The check is switched off
 // for this whole area; a layout-level `instant = false` would still check each page below it.
 export const instant = { unstable_disableValidation: true };
+
+export const metadata: Metadata = { robots: NO_INDEX };
 
 export default function CounsellorLayout({ children }: LayoutProps<"/counsellor">) {
   // Suspense: the shell reads the pathname and search parameters (request-time data). While it loads, the
